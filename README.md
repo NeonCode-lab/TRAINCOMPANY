@@ -13,10 +13,8 @@ Game simulasi 3D untuk Android: pemain menjadi insinyur perkeretaapian yang mera
 - **Kamera bogie**: orbit mengelilingi bogie, bisa turun ke bawah kereta untuk melihat roda berjalan di atas rel
 
 ## Build APK lewat GitHub
-File workflow ada di `ci/android.yml`. Agar aktif, pindahkan ke `.github/workflows/android.yml`
-(di GitHub: buka file, tekan ikon pensil, ubah nama/path file, lalu commit).
-Setelah itu setiap push ke `main` membangun APK debug. Unduh hasilnya di tab **Actions**:
-pilih run terbaru, lalu artifact `traincompany-apk`.
+Workflow `.github/workflows/android.yml` membangun APK debug setiap push ke `main`.
+Unduh hasilnya di tab **Actions**: pilih run terbaru, lalu artifact `traincompany-apk`.
 
 ## Menjalankan di komputer
 Buka folder ini dengan Godot 4.3+, lalu tekan F5. Mouse otomatis dipakai sebagai sentuhan satu jari.
