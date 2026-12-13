@@ -8,15 +8,22 @@ Pemain adalah insinyur perkeretaapian: merancang jalur rel, kereta, sistem sinya
 2. **Grafis realistis**: material PBR, pencahayaan fisik, aset glTF; bukan low-poly.
 3. **Kompleksitas bertahap**: mulai dari satu jalur sederhana sampai jaringan dengan sinyal dan jadwal.
 4. **Nyaman di mobile**: kontrol sentuh, mode landscape, performa terjaga.
+5. **Lihat mesinnya**: kamera bebas dan kamera bogie untuk mengamati roda, bogie, dan rel bekerja.
 
 ## Teknis
 - Godot 4.3+, renderer Mobile, GDScript
-- Rel berbasis spline (Path3D) dengan validasi geometri
+- Rel berbasis Curve3D (Catmull-Rom), dirender dengan MultiMesh
+- Kereta: badan + dua bogie yang mengikuti rel sendiri-sendiri, roda berputar sesuai jarak tempuh
+- CI: GitHub Actions membangun APK debug (godot-ci)
 
 ## Roadmap
-1. Prototype dunia 3D dan rel lurus (sudah ada)
-2. Editor rel: letakkan, sambung, dan lengkungkan jalur dengan sentuhan
-3. Kereta bergerak mengikuti rel dengan fisika sederhana
-4. Sistem sinyal dan wesel
-5. Ekonomi, penjadwalan, penelitian teknologi
-6. Aset realistis, optimasi Android, rilis
+1. [x] Prototype dunia 3D dan rel
+2. [x] Editor rel sentuh (titik + kurva halus)
+3. [x] Kereta bergerak mengikuti rel, roda berputar
+4. [x] Kamera bebas dan kamera bogie
+5. [x] Build APK otomatis di GitHub
+6. [ ] Validasi geometri rel (radius tikungan minimum, kelandaian)
+7. [ ] Wesel dan persimpangan
+8. [ ] Sistem sinyal
+9. [ ] Ekonomi, penjadwalan, penelitian teknologi
+10. [ ] Aset realistis (glTF, tekstur PBR), optimasi Android, rilis

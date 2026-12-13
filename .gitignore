@@ -1,6 +1,7 @@
 .godot/
 *.translation
-export_presets.cfg
 *.apk
 *.aab
+build/
+debug.keystore
 .mono/
