@@ -4,6 +4,7 @@ extends Node3D
 ## (percabangan). Kereta memilih jalur lewat state wesel.
 
 signal changed
+signal edge_split(old_edge: TrackEdge, first: TrackEdge, second: TrackEdge)
 
 const MIN_RADIUS := 20.0
 const MAX_GRADE := 0.06
@@ -148,6 +149,7 @@ func _split(edge: TrackEdge, s: float) -> TrackNode:
 	add_child(e1)
 	add_child(e2)
 	nodes.append(n)
+	edge_split.emit(edge, e1, e2)
 	_refresh_indicators()
 	changed.emit()
 	return n

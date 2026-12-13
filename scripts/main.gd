@@ -1,33 +1,40 @@
 extends Node3D
-## Scene utama: dunia, jaringan rel, kereta, kamera, alat bangun, dan antarmuka sentuh.
+## Scene utama: dunia, jaringan rel, armada kereta, kamera, alat bangun, dan antarmuka sentuh.
 
-enum Tool { LOOK, BUILD, TERRAIN, SWITCH }
+enum Tool { LOOK, BUILD, TERRAIN, SWITCH, VEHICLE, COUPLER }
 
-const TOOL_NAMES := ["Lihat", "Bangun rel", "Ubah tanah", "Wesel"]
+const TOOL_NAMES := ["Lihat", "Bangun rel", "Ubah tanah", "Wesel", "Taruh kendaraan", "Kopel"]
 const BRUSH_NAMES := ["Naikkan", "Turunkan", "Ratakan", "Haluskan"]
 const RADII := [6.0, 12.0, 20.0, 30.0]
 const AMOUNTS := [0.5, 1.5, 3.0, 6.0]
 
 var terrain := Terrain.new()
 var network := TrackNetwork.new()
-var train := Train.new()
+var fleet := Fleet.new()
 var rig := CameraRig.new()
 var current_tool: int = Tool.LOOK
 var brush_index := 0
 var radius_index := 1
 var amount_index := 1
+var kind_index := 1
 var bogie_index := 0
 
 var _btn_mode: Button
 var _btn_done: Button
-var _btn_run: Button
-var _btn_cam: Button
-var _btn_bogie: Button
 var _btn_brush: Button
 var _btn_radius: Button
 var _btn_amount: Button
+var _btn_kind: Button
+var _btn_add: Button
+var _btn_remove: Button
+var _btn_auto: Button
+var _btn_select: Button
+var _btn_run: Button
+var _btn_cam: Button
+var _btn_bogie: Button
 var _hint: Label
 var _msg: Label
+var _info: Label
 var _msg_time := 0.0
 
 
@@ -36,22 +43,25 @@ func _ready() -> void:
 	add_child(terrain)
 	network.terrain = terrain
 	add_child(network)
-	train.network = network
-	add_child(train)
+	fleet.network = network
+	add_child(fleet)
 	add_child(rig)
 	rig.position = Vector3(20.0, 22.0, 55.0)
 	rig.yaw = 0.35
 	rig.pitch = -0.36
 	rig.set_mode(CameraRig.Mode.FREE)
 	rig.tapped.connect(_on_tapped)
-	network.changed.connect(train.validate)
 	_build_ui()
+	network.changed.connect(fleet.validate)
+	network.edge_split.connect(fleet.on_edge_split)
+	fleet.selection_changed.connect(_on_selection_changed)
 	_refresh_ui()
 	_build_demo()
 	_start_ambient()
 
 
-# Contoh awal: dua bukit, jalur utama, dan satu percabangan (wesel).
+# Contoh awal: dua bukit, jalur utama, satu percabangan (wesel), lokomotif di jalur utama,
+# dan dua gerbong yang diparkir di jalur cabang untuk dikopel.
 func _build_demo() -> void:
 	terrain.brush(Terrain.Brush.RAISE, Vector3(62, 0, 52), 34.0, 9.0)
 	terrain.brush(Terrain.Brush.RAISE, Vector3(-65, 0, -55), 28.0, 6.0)
@@ -62,17 +72,33 @@ func _build_demo() -> void:
 	network.tap_build(Vector3(8, 0, 20))
 	network.finish()
 	network.message = ""
+	if network.edges.size() >= 4:
+		fleet.spawn([Vehicle.Kind.LOCO], network.edges[0], 30.0, 1)
+		var siding: TrackEdge = network.edges[network.edges.size() - 1]
+		fleet.spawn([Vehicle.Kind.BOXCAR, Vehicle.Kind.TANKER], siding, siding.length - 4.0, 1)
 
 
 func _process(delta: float) -> void:
-	_btn_run.text = "Berhenti" if train.running else "Jalankan"
+	var sel := fleet.selected
+	_btn_run.text = "Berhenti" if sel != null and sel.running else "Jalankan"
+	_info.text = _describe(sel) if sel != null else "Belum ada lokomotif. Pakai mode Taruh kendaraan."
+	_flush_messages()
 	if _msg_time > 0.0:
 		_msg_time -= delta
 		if _msg_time <= 0.0:
 			_msg.text = ""
-	if rig.mode == CameraRig.Mode.BOGIE and not train.visible:
+	if rig.mode == CameraRig.Mode.BOGIE and (fleet.selected == null or not is_instance_valid(rig.target)):
 		rig.set_mode(CameraRig.Mode.FREE)
 		_refresh_ui()
+
+
+func _describe(c: Consist) -> String:
+	var locos := 0
+	for v in c.vehicles:
+		if v.kind == Vehicle.Kind.LOCO:
+			locos += 1
+	var wagons := c.vehicles.size() - locos
+	return "Dikendalikan #%d: %d lokomotif + %d gerbong | %d km/j" % [c.serial, locos, wagons, int(c.speed * 3.6)]
 
 
 func _on_tapped(pos: Vector2) -> void:
@@ -95,13 +121,25 @@ func _on_tapped(pos: Vector2) -> void:
 		Tool.SWITCH:
 			if network.tap_switch(hit):
 				_play("switch", 0.0)
-	_say(network.message)
+		Tool.VEHICLE:
+			if fleet.place_vehicle(kind_index, hit):
+				_play("clank", -4.0)
+		Tool.COUPLER:
+			fleet.uncouple_near(hit)
+	_flush_messages()
+
+
+# Tampilkan pesan terbaru dari jaringan rel atau armada.
+func _flush_messages() -> void:
+	var text := network.message if network.message != "" else fleet.message
+	network.message = ""
+	fleet.message = ""
+	if text != "":
+		_msg.text = text
+		_msg_time = 4.0
 
 
 func _say(text: String) -> void:
-	network.message = ""
-	if text == "":
-		return
 	_msg.text = text
 	_msg_time = 4.0
 
@@ -128,7 +166,7 @@ func _start_ambient() -> void:
 func _cycle_tool() -> void:
 	if current_tool == Tool.BUILD:
 		network.finish()
-	current_tool = (current_tool + 1) % 4
+	current_tool = (current_tool + 1) % TOOL_NAMES.size()
 	if rig.mode == CameraRig.Mode.BOGIE:
 		rig.set_mode(CameraRig.Mode.FREE)
 	_refresh_ui()
@@ -141,43 +179,71 @@ func _done() -> void:
 
 func _undo() -> void:
 	network.undo()
-	_say(network.message)
+	_flush_messages()
 
 
 func _clear() -> void:
 	network.clear_all()
-	_say("Semua rel dihapus.")
+	_say("Semua rel dan kendaraan dihapus.")
 
 
 func _toggle_run() -> void:
-	train.toggle()
+	if fleet.selected == null:
+		_say("Belum ada lokomotif. Taruh lokomotif di mode Taruh kendaraan.")
+		return
+	fleet.selected.toggle()
 
 
 func _reverse() -> void:
-	train.reverse()
+	fleet.reverse_selected()
+	_flush_messages()
 
 
 func _honk() -> void:
-	train.honk()
+	if fleet.selected != null:
+		fleet.selected.honk()
+
+
+func _cycle_selected() -> void:
+	fleet.cycle_selected()
+	if fleet.selected == null:
+		_say("Belum ada lokomotif.")
+
+
+func _on_selection_changed() -> void:
+	if rig.mode == CameraRig.Mode.BOGIE:
+		_retarget()
+	_refresh_ui()
+
+
+func _retarget() -> void:
+	if fleet.selected == null:
+		rig.set_mode(CameraRig.Mode.FREE)
+		return
+	var bs := fleet.selected.all_bogies()
+	bogie_index = bogie_index % bs.size()
+	rig.target = bs[bogie_index]
 
 
 func _toggle_cam() -> void:
 	if rig.mode == CameraRig.Mode.FREE:
-		if not train.visible:
-			_say("Buat rel dulu (minimal 13 m) supaya kereta muncul.")
+		if fleet.selected == null:
+			_say("Belum ada rangkaian untuk dilihat bogie-nya.")
 			return
 		current_tool = Tool.LOOK
 		network.finish()
-		rig.target = train.bogies[bogie_index]
 		rig.set_mode(CameraRig.Mode.BOGIE)
+		_retarget()
 	else:
 		rig.set_mode(CameraRig.Mode.FREE)
 	_refresh_ui()
 
 
 func _switch_bogie() -> void:
-	bogie_index = 1 - bogie_index
-	rig.target = train.bogies[bogie_index]
+	if fleet.selected == null:
+		return
+	bogie_index = (bogie_index + 1) % fleet.selected.all_bogies().size()
+	_retarget()
 	_refresh_ui()
 
 
@@ -196,6 +262,29 @@ func _cycle_amount() -> void:
 	_refresh_ui()
 
 
+func _cycle_kind() -> void:
+	kind_index = (kind_index + 1) % Vehicle.KIND_NAMES.size()
+	_refresh_ui()
+
+
+func _add_rear() -> void:
+	if fleet.selected == null:
+		_say("Taruh lokomotif dulu (mode Taruh kendaraan), lalu tambah gerbong.")
+		return
+	fleet.add_rear(fleet.selected, kind_index)
+	_flush_messages()
+
+
+func _remove_last() -> void:
+	fleet.remove_last(fleet.selected)
+	_flush_messages()
+
+
+func _toggle_auto() -> void:
+	fleet.auto_couple = not fleet.auto_couple
+	_refresh_ui()
+
+
 func _refresh_ui() -> void:
 	_btn_mode.text = "Mode: " + TOOL_NAMES[current_tool]
 	_btn_done.visible = current_tool == Tool.BUILD
@@ -206,11 +295,21 @@ func _refresh_ui() -> void:
 	_btn_brush.text = "Kuas: " + BRUSH_NAMES[brush_index]
 	_btn_radius.text = "Radius: %d m" % int(RADII[radius_index])
 	_btn_amount.text = "Tinggi: %.1f m" % AMOUNTS[amount_index]
+	var vehicle_ui := current_tool == Tool.VEHICLE
+	_btn_kind.visible = vehicle_ui
+	_btn_add.visible = vehicle_ui
+	_btn_remove.visible = vehicle_ui
+	_btn_kind.text = "Jenis: " + Vehicle.KIND_NAMES[kind_index]
+	_btn_auto.visible = vehicle_ui or current_tool == Tool.COUPLER
+	_btn_auto.text = "Kopel otomatis: " + ("ON" if fleet.auto_couple else "OFF")
 	_btn_cam.text = "Kamera: " + ("Bebas" if rig.mode == CameraRig.Mode.FREE else "Bogie")
 	_btn_bogie.visible = rig.mode == CameraRig.Mode.BOGIE
-	_btn_bogie.text = "Bogie: " + ("depan" if bogie_index == 0 else "belakang")
+	var bogie_total := 0
+	if fleet.selected != null:
+		bogie_total = fleet.selected.all_bogies().size()
+	_btn_bogie.text = "Bogie: %d/%d" % [bogie_index + 1, bogie_total]
 	if rig.mode == CameraRig.Mode.BOGIE:
-		_hint.text = "Geser = putar mengelilingi bogie (turun ke bawah kereta) | Cubit = zoom"
+		_hint.text = "Geser = putar mengelilingi bogie (turun ke bawah kereta) | Cubit = zoom | Tombol Bogie = ganti bogie"
 	else:
 		match current_tool:
 			Tool.BUILD:
@@ -219,6 +318,10 @@ func _refresh_ui() -> void:
 				_hint.text = "Ketuk tanah untuk membentuk kontur. Tanah di bawah rel tetap rata"
 			Tool.SWITCH:
 				_hint.text = "Ketuk wesel (garis kuning = jalur aktif) untuk mengalihkan"
+			Tool.VEHICLE:
+				_hint.text = "Ketuk rel untuk menaruh kendaraan. + Gerbong menambah di belakang rangkaian terpilih"
+			Tool.COUPLER:
+				_hint.text = "Ketuk sambungan antar kendaraan untuk melepas kopel. Dorong pelan (maks 4 m/s) ke rangkaian lain untuk mengopel"
 			_:
 				_hint.text = "Geser = lihat sekeliling | 2 jari = geser kamera | cubit = maju/mundur"
 
@@ -246,33 +349,35 @@ func _build_ui() -> void:
 	_btn_brush = _make_button(bar, "Kuas", _cycle_brush)
 	_btn_radius = _make_button(bar, "Radius", _cycle_radius)
 	_btn_amount = _make_button(bar, "Tinggi", _cycle_amount)
+	_btn_kind = _make_button(bar, "Jenis", _cycle_kind)
+	_btn_add = _make_button(bar, "+ Gerbong", _add_rear)
+	_btn_remove = _make_button(bar, "- Gerbong", _remove_last)
+	_btn_auto = _make_button(bar, "Kopel otomatis", _toggle_auto)
+	_btn_select = _make_button(bar, "Ganti rangkaian", _cycle_selected)
 	_btn_run = _make_button(bar, "Jalankan", _toggle_run)
 	_make_button(bar, "Balik arah", _reverse)
 	_make_button(bar, "Klakson", _honk)
 	_btn_cam = _make_button(bar, "Kamera", _toggle_cam)
 	_btn_bogie = _make_button(bar, "Bogie", _switch_bogie)
 
-	_msg = Label.new()
-	_msg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_msg.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_msg.offset_top = -100
-	_msg.offset_bottom = -52
-	_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_msg.add_theme_font_size_override("font_size", 24)
-	_msg.add_theme_color_override("font_color", Color(1.0, 0.9, 0.4))
-	_msg.add_theme_constant_override("outline_size", 8)
-	_msg.add_theme_color_override("font_outline_color", Color.BLACK)
-	layer.add_child(_msg)
+	_info = _make_label(layer, -140, -100, 20, Color(0.6, 0.95, 1.0))
+	_msg = _make_label(layer, -100, -52, 24, Color(1.0, 0.9, 0.4))
+	_hint = _make_label(layer, -48, 0, 18, Color.WHITE)
 
-	_hint = Label.new()
-	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_hint.offset_top = -48
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.add_theme_font_size_override("font_size", 18)
-	_hint.add_theme_constant_override("outline_size", 6)
-	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
-	layer.add_child(_hint)
+
+func _make_label(parent: Node, top: int, bottom: int, font_size: int, color: Color) -> Label:
+	var l := Label.new()
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	l.offset_top = top
+	l.offset_bottom = bottom
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_constant_override("outline_size", 6)
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	parent.add_child(l)
+	return l
 
 
 func _make_button(parent: Control, label: String, callback: Callable) -> Button:
