@@ -222,19 +222,21 @@ func _check_contacts() -> void:
 	for m in consists.duplicate():
 		if not consists.has(m) or m.speed < 0.05 or m.vehicles.is_empty():
 			continue
-		var tip := m.front_tip()
+		var tip: Vector3 = m.front_tip()
 		for o in consists.duplicate():
 			if o == m or o.vehicles.is_empty():
 				continue
 			if m.ignore == o and m.ignore_time > 0.0:
 				continue
-			var d_rear := tip.distance_to(o.rear_tip())
-			var d_front := tip.distance_to(o.front_tip())
+			var d_rear: float = tip.distance_to(o.rear_tip())
+			var d_front: float = tip.distance_to(o.front_tip())
 			if minf(d_rear, d_front) > CONTACT_DIST:
 				continue
-			var same := m.heading().dot(o.heading())
-			var hit_rear := d_rear <= d_front
-			if absf(same) < 0.7 or (hit_rear and same < 0.0) or (not hit_rear and same > 0.0):
+			# Arah dibandingkan dengan kendaraan di ujung yang bersentuhan (rel bisa melengkung).
+			var hit_rear: bool = d_rear <= d_front
+			var o_end: Vehicle = o.vehicles[o.vehicles.size() - 1] if hit_rear else o.vehicles[0]
+			var same: float = m.vehicles[0].forward.dot(o_end.forward)
+			if absf(same) < 0.5 or (hit_rear and same < 0.0) or (not hit_rear and same > 0.0):
 				continue
 			if auto_couple and m.speed <= COUPLE_MAX_SPEED and o.speed < 0.5:
 				if not hit_rear:

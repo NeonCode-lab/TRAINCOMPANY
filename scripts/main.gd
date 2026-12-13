@@ -7,6 +7,8 @@ const TOOL_NAMES := ["Lihat", "Bangun rel", "Ubah tanah", "Wesel", "Taruh kendar
 const BRUSH_NAMES := ["Naikkan", "Turunkan", "Ratakan", "Haluskan"]
 const RADII := [6.0, 12.0, 20.0, 30.0]
 const AMOUNTS := [0.5, 1.5, 3.0, 6.0]
+const SPEED_NAMES := ["Langsir 12 km/j", "Sedang 36 km/j", "Cepat 79 km/j"]
+const SPEED_LIMITS := [3.5, 10.0, 22.0]
 
 var terrain := Terrain.new()
 var network := TrackNetwork.new()
@@ -30,6 +32,7 @@ var _btn_remove: Button
 var _btn_auto: Button
 var _btn_select: Button
 var _btn_run: Button
+var _btn_speed: Button
 var _btn_cam: Button
 var _btn_bogie: Button
 var _hint: Label
@@ -81,6 +84,9 @@ func _build_demo() -> void:
 func _process(delta: float) -> void:
 	var sel := fleet.selected
 	_btn_run.text = "Berhenti" if sel != null and sel.running else "Jalankan"
+	if sel != null:
+		var si := SPEED_LIMITS.find(sel.max_speed)
+		_btn_speed.text = "Kecepatan: " + (SPEED_NAMES[si] if si >= 0 else SPEED_NAMES[2])
 	_info.text = _describe(sel) if sel != null else "Belum ada lokomotif. Pakai mode Taruh kendaraan."
 	_flush_messages()
 	if _msg_time > 0.0:
@@ -192,6 +198,14 @@ func _toggle_run() -> void:
 		_say("Belum ada lokomotif. Taruh lokomotif di mode Taruh kendaraan.")
 		return
 	fleet.selected.toggle()
+
+
+func _cycle_speed() -> void:
+	var sel := fleet.selected
+	if sel == null:
+		return
+	var i := SPEED_LIMITS.find(sel.max_speed)
+	sel.max_speed = SPEED_LIMITS[(i + 1) % SPEED_LIMITS.size()]
 
 
 func _reverse() -> void:
@@ -321,7 +335,7 @@ func _refresh_ui() -> void:
 			Tool.VEHICLE:
 				_hint.text = "Ketuk rel untuk menaruh kendaraan. + Gerbong menambah di belakang rangkaian terpilih"
 			Tool.COUPLER:
-				_hint.text = "Ketuk sambungan antar kendaraan untuk melepas kopel. Dorong pelan (maks 4 m/s) ke rangkaian lain untuk mengopel"
+				_hint.text = "Ketuk sambungan antar kendaraan untuk melepas kopel. Mengopel: pakai kecepatan Langsir lalu dorong ke rangkaian lain"
 			_:
 				_hint.text = "Geser = lihat sekeliling | 2 jari = geser kamera | cubit = maju/mundur"
 
@@ -355,6 +369,7 @@ func _build_ui() -> void:
 	_btn_auto = _make_button(bar, "Kopel otomatis", _toggle_auto)
 	_btn_select = _make_button(bar, "Ganti rangkaian", _cycle_selected)
 	_btn_run = _make_button(bar, "Jalankan", _toggle_run)
+	_btn_speed = _make_button(bar, "Kecepatan", _cycle_speed)
 	_make_button(bar, "Balik arah", _reverse)
 	_make_button(bar, "Klakson", _honk)
 	_btn_cam = _make_button(bar, "Kamera", _toggle_cam)

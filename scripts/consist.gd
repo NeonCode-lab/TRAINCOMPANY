@@ -12,6 +12,7 @@ var vehicles: Array[Vehicle] = []
 var trail: Array = []     # ruas yang dilewati: {edge, dir}; yang terakhir = ruas bogie depan
 var front_u := 0.0        # jarak bogie depan dari titik masuk ruas terakhir (m)
 var speed := 0.0
+var max_speed := MAX_SPEED  # batas kecepatan pilihan pemain (langsir/sedang/cepat)
 var running := false
 var serial := 0
 var ignore: Consist       # pasangan yang baru dipisah: abaikan kontak sebentar
@@ -138,7 +139,10 @@ func tick(delta: float) -> void:
 		running = false
 	if running:
 		var accel := 2.5 / (1.0 + 0.12 * (vehicles.size() - 1))
-		speed = move_toward(speed, MAX_SPEED, accel * delta)
+		if speed > max_speed:
+			speed = move_toward(speed, max_speed, 5.0 * delta)
+		else:
+			speed = move_toward(speed, max_speed, accel * delta)
 	else:
 		speed = move_toward(speed, 0.0, 5.0 * delta)
 	var step := speed * delta
