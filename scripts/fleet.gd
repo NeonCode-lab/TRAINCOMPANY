@@ -1,12 +1,14 @@
 class_name Fleet
 extends Node3D
-## Semua rangkaian kereta: menaruh kendaraan, mengopel otomatis saat bertemu, melepas kopel,
-## memilih rangkaian yang dikendalikan, dan menyesuaikan diri saat rel berubah.
+## Semua rangkaian kereta: menaruh kendaraan, mengopel lewat benturan (kecepatan dan rahang kopel),
+## melepas kopel (hanya saat kopel kendor), kopel putus, tabrakan, dan pemilihan rangkaian.
 
 signal selection_changed
 
-const CONTACT_DIST := 1.2        # jarak ujung kopel dianggap bersentuhan (m)
-const COUPLE_MAX_SPEED := 4.0    # kecepatan maksimum agar kopel menyambung (m/s)
+const CONTACT_BASE := 0.12       # jarak ujung kopel dianggap bersentuhan (m)
+const COUPLE_MAX_SPEED := 2.0    # kecepatan tutup maksimum agar kopel terkunci (m/s, sekitar 7 km/j)
+const RESTITUTION := 0.25
+const CUT_MAX_FORCE := 20000.0   # gaya kopel maksimum agar tuas pelepas bisa diangkat (N)
 
 var network: TrackNetwork
 var consists: Array[Consist] = []
@@ -36,6 +38,17 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	for c in consists.duplicate():
 		c.tick(delta)
+		for ev in c.events:
+			message = ev
+		c.events.clear()
+		if c.break_at > 0 and c.break_at < c.vehicles.size():
+			var k: int = c.break_at
+			c.break_at = -1
+			_split(c, k - 1)
+			message = "Kopel putus! Gaya tarik melebihi batas."
+			_sound_at("bump", c.vehicles[c.vehicles.size() - 1].rear_tip(), 3.0)
+		elif c.break_at >= c.vehicles.size():
+			c.break_at = -1
 	_check_contacts()
 	var loco: Vehicle = null
 	if selected != null:
@@ -84,7 +97,7 @@ func place_vehicle(kind: int, p: Vector3) -> bool:
 	if best_e == null:
 		message = "Ketuk tepat di atas rel."
 		return false
-	if best_s < 6.0 or best_e.length - best_s < 6.0:
+	if best_s < 7.0 or best_e.length - best_s < 8.0:
 		message = "Terlalu dekat ujung ruas. Pilih titik di tengah ruas."
 		return false
 	var spot := best_e.point_at(best_s)
@@ -93,7 +106,7 @@ func place_vehicle(kind: int, p: Vector3) -> bool:
 			if v.center.distance_to(spot) < Vehicle.COUPLER_TIP * 2.0 + 1.0:
 				message = "Sudah ada kendaraan di sana."
 				return false
-	spawn([kind], best_e, best_s + Vehicle.BOGIE_HALF, 1)
+	spawn([kind], best_e, best_s + 6.2, 1)
 	message = "%s ditaruh di rel." % Vehicle.KIND_NAMES[kind]
 	return true
 
@@ -104,7 +117,7 @@ func add_rear(c: Consist, kind: int) -> bool:
 	v.setup(kind)
 	c.add_vehicle(v)
 	if not _extend_back(c):
-		_discard_last(c)
+		c.pop_vehicle()
 		message = "Tidak ada rel di belakang untuk kendaraan baru."
 		return false
 	c.refresh_poses()
@@ -113,9 +126,12 @@ func add_rear(c: Consist, kind: int) -> bool:
 			continue
 		for ov in o.vehicles:
 			if ov.center.distance_to(v.center) < Vehicle.COUPLER_TIP * 2.0 + 0.5:
-				_discard_last(c)
+				c.pop_vehicle()
 				message = "Ada rangkaian lain di belakang. Pisahkan dulu."
 				return false
+	var n := c.vehicles.size()
+	c.vehicles[n - 2].knuckle_open[1] = false
+	v.knuckle_open[0] = false
 	message = "%s ditambahkan di belakang rangkaian." % Vehicle.KIND_NAMES[kind]
 	return true
 
@@ -124,25 +140,22 @@ func remove_last(c: Consist) -> void:
 	if c == null or c.vehicles.is_empty():
 		message = "Tidak ada kendaraan untuk dihapus."
 		return
-	_discard_last(c)
+	c.pop_vehicle()
 	if c.vehicles.is_empty():
 		_remove_consist(c)
+	else:
+		c.vehicles[c.vehicles.size() - 1].knuckle_open[1] = true
 	message = "Kendaraan terakhir dihapus."
-
-
-func _discard_last(c: Consist) -> void:
-	var v: Vehicle = c.vehicles.pop_back()
-	v.queue_free()
 
 
 func reverse_selected() -> void:
 	if selected == null:
 		message = "Belum ada rangkaian yang dikendalikan."
 		return
-	if selected.speed > 0.5:
+	if selected.speed > 0.3:
 		message = "Hentikan kereta dulu sebelum balik arah."
 		return
-	selected.running = false
+	selected.throttle = 0
 	selected.reverse()
 	message = "Arah dibalik."
 
@@ -161,7 +174,7 @@ func cycle_selected() -> void:
 
 # ---------- Lepas kopel ----------
 
-## Lepas kopel terdekat dari titik p (maksimum 9 m).
+## Angkat tuas pelepas kopel terdekat dari titik p (maksimum 9 m). Hanya bisa saat kopel kendor.
 func uncouple_near(p: Vector3) -> bool:
 	var best: Consist = null
 	var best_i := -1
@@ -177,37 +190,28 @@ func uncouple_near(p: Vector3) -> bool:
 	if best == null:
 		message = "Tidak ada kopel di dekat sini. Ketuk tepat di sambungan antar kendaraan."
 		return false
+	if best.speed > 0.5:
+		message = "Hentikan kereta dulu sebelum melepas kopel."
+		return false
+	var force := absf(best.vehicles[best_i + 1].coupler_force)
+	if force > CUT_MAX_FORCE:
+		message = "Kopel masih tegang (%d kN), tuas tidak bisa diangkat. Lepas rem agar kopel kendor." % int(force / 1000.0)
+		return false
 	_split(best, best_i)
 	return true
 
 
-# Pisahkan rangkaian c: kendaraan 0..i tetap, i+1..akhir menjadi rangkaian baru.
+# Pisahkan rangkaian c: kendaraan 0..i tetap, i+1..akhir menjadi rangkaian baru. Rahang kopel terbuka.
 func _split(c: Consist, i: int) -> void:
-	var loc := c.locate((i + 1) * Consist.PITCH)
-	var nc := Consist.new()
-	nc.network = network
+	var nc := c.split_at(i)
 	_serial += 1
 	nc.serial = _serial
-	var moved: Array[Vehicle] = []
-	for j in range(i + 1, c.vehicles.size()):
-		moved.append(c.vehicles[j])
-	for v in moved:
-		c.vehicles.erase(v)
-		nc.vehicles.append(v)
-	for k in range(int(loc.idx) + 1):
-		var s: Dictionary = c.trail[k]
-		nc.trail.append({"edge": s.edge, "dir": s.dir})
-	nc.front_u = float(loc.u)
 	add_child(nc)
-	for v in moved:
+	for v in nc.vehicles:
 		v.reparent(nc)
 	consists.append(nc)
-	c.ignore = nc
-	nc.ignore = c
-	c.ignore_time = 3.0
-	nc.ignore_time = 3.0
-	nc.speed = 0.0
-	nc.running = false
+	c.vehicles[c.vehicles.size() - 1].knuckle_open[1] = true
+	nc.vehicles[0].knuckle_open[0] = true
 	nc.refresh_poses()
 	if selected == c and not c.has_loco() and nc.has_loco():
 		selected = nc
@@ -216,73 +220,77 @@ func _split(c: Consist, i: int) -> void:
 	selection_changed.emit()
 
 
-# ---------- Kontak dan kopel otomatis ----------
+# ---------- Kontak: kopel atau tabrakan ----------
 
 func _check_contacts() -> void:
 	for m in consists.duplicate():
-		if not consists.has(m) or m.speed < 0.05 or m.vehicles.is_empty():
+		if not consists.has(m) or m.vehicles.is_empty() or m.speed < 0.02:
 			continue
 		var tip: Vector3 = m.front_tip()
+		var reach: float = CONTACT_BASE + m.speed * 0.04
 		for o in consists.duplicate():
 			if o == m or o.vehicles.is_empty():
 				continue
-			if m.ignore == o and m.ignore_time > 0.0:
-				continue
 			var d_rear: float = tip.distance_to(o.rear_tip())
 			var d_front: float = tip.distance_to(o.front_tip())
-			if minf(d_rear, d_front) > CONTACT_DIST:
+			if minf(d_rear, d_front) > reach:
 				continue
-			# Arah dibandingkan dengan kendaraan di ujung yang bersentuhan (rel bisa melengkung).
 			var hit_rear: bool = d_rear <= d_front
 			var o_end: Vehicle = o.vehicles[o.vehicles.size() - 1] if hit_rear else o.vehicles[0]
 			var same: float = m.vehicles[0].forward.dot(o_end.forward)
 			if absf(same) < 0.5 or (hit_rear and same < 0.0) or (not hit_rear and same > 0.0):
 				continue
-			if auto_couple and m.speed <= COUPLE_MAX_SPEED and o.speed < 0.5:
+			var o_v: float = o_end.vel if hit_rear else -o_end.vel
+			var closing: float = m.vehicles[0].vel - o_v
+			if closing <= 0.02:
+				continue
+			var knuckle_ok: bool = m.vehicles[0].knuckle_open[0] or o_end.knuckle_open[1 if hit_rear else 0]
+			if auto_couple and knuckle_ok and closing <= COUPLE_MAX_SPEED and (hit_rear or o.speed < 0.3):
 				if not hit_rear:
 					o.reverse()
 				_couple(m, o, tip)
 			else:
-				message = "Tabrakan! Kecepatan terlalu tinggi untuk mengopel." if auto_couple else "Menyentuh rangkaian lain (kopel otomatis mati)."
-				m.speed = 0.0
-				m.running = false
-				_sound_at("bump", tip, 2.0)
+				_impact(m, o_end, hit_rear, tip, closing, knuckle_ok)
 			break
+
+
+# Benturan elastis sebagian (restitusi) antara kendaraan ujung kedua rangkaian.
+func _impact(m: Consist, o_end: Vehicle, hit_rear: bool, tip: Vector3, closing: float, knuckle_ok: bool) -> void:
+	var vm := m.vehicles[0]
+	var j := (1.0 + RESTITUTION) * closing / (1.0 / vm.mass + 1.0 / o_end.mass)
+	vm.vel -= j / vm.mass
+	if hit_rear:
+		o_end.vel += j / o_end.mass
+	else:
+		o_end.vel -= j / o_end.mass
+	if o_end.vel < 0.0:
+		o_end.vel = 0.0
+	var kmh := int(closing * 3.6)
+	if not auto_couple:
+		message = "Menyentuh rangkaian lain (kopel otomatis mati), %d km/j." % kmh
+	elif not knuckle_ok:
+		message = "Rahang kopel sama-sama tertutup, tidak mengunci. Lepas kopel dulu."
+	else:
+		message = "Benturan %d km/j! Terlalu cepat untuk mengopel (maksimum %d km/j)." % [kmh, int(COUPLE_MAX_SPEED * 3.6)]
+	_sound_at("bump", tip, clampf(closing * 0.8, -2.0, 8.0))
 
 
 # back = rangkaian yang bergerak (di belakang), ahead = rangkaian di depannya (arah sama).
+# Kecepatan tiap kendaraan dipertahankan; kopel menyerap selisihnya lewat kelonggaran dan pegas.
 func _couple(back: Consist, ahead: Consist, at: Vector3) -> void:
-	var last: Dictionary = back.trail.back()
-	var k := -1
-	for i in ahead.trail.size():
-		var s: Dictionary = ahead.trail[i]
-		if s.edge == last.edge and int(s.dir) == int(last.dir):
-			k = i
-			break
-	if k >= 0:
-		var merged: Array = []
-		for i in back.trail.size() - 1:
-			merged.append(back.trail[i])
-		for i in range(k, ahead.trail.size()):
-			merged.append(ahead.trail[i])
-		ahead.trail = merged
-	var na := ahead.vehicles.size()
-	var nb := back.vehicles.size()
-	ahead.speed = (ahead.speed * na + back.speed * nb) / float(na + nb)
-	ahead.running = ahead.running or back.running
-	for v in back.vehicles:
-		ahead.vehicles.append(v)
-		v.reparent(ahead)
-	back.vehicles.clear()
+	var closing := back.vehicles[0].vel - ahead.vehicles[ahead.vehicles.size() - 1].vel
+	var n_ahead := ahead.vehicles.size()
+	ahead.absorb(back)
+	ahead.vehicles[n_ahead - 1].knuckle_open[1] = false
+	ahead.vehicles[n_ahead].knuckle_open[0] = false
 	consists.erase(back)
 	if selected == back:
 		selected = ahead
 	back.queue_free()
-	ahead.ignore = null
 	_extend_back(ahead)
 	ahead.refresh_poses()
 	_sound_at("couple", at, 3.0)
-	message = "Terkopel! Rangkaian sekarang %d kendaraan." % ahead.vehicles.size()
+	message = "Terkopel pada %.1f km/j. Rangkaian sekarang %d kendaraan." % [closing * 3.6, ahead.vehicles.size()]
 	selection_changed.emit()
 
 

@@ -1,34 +1,56 @@
 class_name Vehicle
 extends Node3D
-## Satu kendaraan rel: lokomotif atau gerbong, lengkap dengan badan, dua bogie berroda,
-## dan kopel di kedua ujung. Posisinya diatur oleh Consist.
+## Satu kendaraan rel (lokomotif/gerbong): badan, dua bogie, empat gandar dengan roda detail
+## (tapak, flens, pelat, naf, tanda putaran), dan kopel knuckle di kedua ujung. Posisinya diatur Consist.
 
 enum Kind { LOCO, BOXCAR, TANKER }
 
 const KIND_NAMES := ["Lokomotif", "Gerbong barang", "Gerbong tangki"]
-const COUPLER_TIP := 8.0     # jarak ujung kopel dari titik tengah badan (m)
-const BOGIE_HALF := 5.0      # bogie berada 5 m di depan/belakang titik tengah
+const MASSES := [90000.0, 62000.0, 78000.0]   # kg, termasuk muatan
+const BODY_HALF := 7.5
+const COUPLER_TIP := 8.0
+const BOGIE_HALF := 5.0
 const BOGIE_SPACING := 10.0
 const WHEEL_RADIUS := 0.46
-const AXLE_SPACING := 2.4
-const HALF_GAUGE := 0.7175
-const WHEEL_CENTER_Y := 0.37 + WHEEL_RADIUS  # puncak rel + jari-jari roda
+const WC := 0.7475                  # sumbu tapak roda dari sumbu jalur (m)
+const WHEEL_CENTER_Y := 0.37 + WHEEL_RADIUS
 const JOINT_SPACING := 12.0
+const PIVOT_Y := 1.1
+const AX_FROM_LEAD := [0.0, 2.4, 10.0, 12.4]  # jarak 4 gandar dari gandar depan kendaraan (m)
 
 var kind: int = Kind.LOCO
-var flipped := false          # badan diputar 180 derajat (setelah rangkaian dibalik)
-var bogies: Array[Node3D] = []
-var center := Vector3.ZERO    # titik tengah badan di dunia
-var forward := Vector3.FORWARD  # arah rel di titik tengah (searah gerak rangkaian)
+var mass := 80000.0
+var flipped := false
+var knuckle_open := [true, true]    # [ujung depan, ujung belakang]
+var center := Vector3.ZERO
+var forward := Vector3.FORWARD
+var bogies: Array[Node3D] = []      # rangka bogie (untuk kamera)
+var curv := 0.0                     # kelengkungan bertanda di bogie (1/m)
+
+# keadaan fisika (dipakai Consist)
+var vel := 0.0
+var ext := 0.0                      # perpanjangan kopel depan (m), + = meregang
+var brake := 0.0
+var slip := 0.0
+var coupler_force := 0.0
+var odo := 0.0
 
 var _body := Node3D.new()
-var _wheelsets: Array[Node3D] = []
-var _axle_offsets: Array[float] = []  # relatif terhadap bogie depan (m, negatif = di belakang)
+var _base := Basis.IDENTITY
+var _axles: Array[Node3D] = []
+var _spins: Array[Node3D] = []
 var _clack_players: Array[AudioStreamPlayer3D] = []
+var _couplers: Array[Node3D] = []
+var _shanks: Array[MeshInstance3D] = []
+var _heads: Array[Node3D] = []
+var _knuckles: Array[Node3D] = []
+var _knuckle_angle := [0.0, 0.0]
+var _hoses: Array = []              # per ujung: [segmen1, segmen2]
 
 
 func setup(k: int) -> void:
 	kind = k
+	mass = MASSES[k]
 	add_child(_body)
 	match kind:
 		Kind.LOCO:
@@ -37,11 +59,13 @@ func setup(k: int) -> void:
 			_build_boxcar()
 		_:
 			_build_tanker()
-	_build_couplers()
-	for i in 2:
-		var bogie := _build_bogie(0.0 if i == 0 else -BOGIE_SPACING)
-		bogies.append(bogie)
-		add_child(bogie)
+	_build_sills()
+	for j in 2:
+		_build_frame()
+	for k2 in 4:
+		_build_axle(k2)
+	for e in 2:
+		_build_coupler(e)
 
 
 func front_tip() -> Vector3:
@@ -52,42 +76,114 @@ func rear_tip() -> Vector3:
 	return center - forward * COUPLER_TIP
 
 
-## Pasang bogie di dua titik rel; badan mengikuti garis di antara keduanya.
-func apply(front_pose: Transform3D, rear_pose: Transform3D) -> void:
-	bogies[0].transform = front_pose
-	bogies[1].transform = rear_pose
-	var pf := front_pose.origin
-	var pr := rear_pose.origin
-	var bs := front_pose.basis
-	if pf.distance_to(pr) > 0.5:
-		var z := (pf - pr).normalized()
-		var x := Vector3.UP.cross(z).normalized()
-		var y := z.cross(x)
-		bs = Basis(x, y, z)
-	center = (pf + pr) * 0.5
-	forward = bs.z
-	var body_basis := bs * Basis(Vector3.UP, PI) if flipped else bs
+## ap = pose 4 gandar (di jalur, termasuk cant). Rangka bogie dan badan mengikuti.
+func apply(ap: Array[Transform3D]) -> void:
+	for k in 4:
+		_axles[k].transform = ap[k]
+	var mids: Array[Vector3] = []
+	for j in 2:
+		var f := ap[j * 2]
+		var r := ap[j * 2 + 1]
+		var z := (f.origin - r.origin).normalized()
+		var up := (f.basis.y + r.basis.y).normalized()
+		var x := up.cross(z).normalized()
+		var mid := (f.origin + r.origin) * 0.5
+		bogies[j].transform = Transform3D(Basis(x, z.cross(x), z), mid)
+		mids.append(mid)
+	center = (mids[0] + mids[1]) * 0.5
+	var zb := ap[0].basis.z
+	if mids[0].distance_to(mids[1]) > 0.5:
+		zb = (mids[0] - mids[1]).normalized()
+	var upb := (ap[0].basis.y + ap[3].basis.y).normalized()
+	var xb := upb.cross(zb).normalized()
+	_base = Basis(xb, zb.cross(xb), zb)
+	forward = zb
+	var body_basis := _base * Basis(Vector3.UP, PI) if flipped else _base
 	_body.transform = Transform3D(body_basis, center)
+	var zf := bogies[0].transform.basis.z
+	var zr := bogies[1].transform.basis.z
+	curv = atan2(zr.cross(zf).y, zr.dot(zf)) / BOGIE_SPACING
 
 
-func spin(step: float) -> void:
-	for w in _wheelsets:
-		w.rotation.x = fposmod(w.rotation.x + step / WHEEL_RADIUS, TAU)
+func spin(distance: float, driven_slip: float) -> void:
+	var ang := distance / WHEEL_RADIUS * (1.0 + driven_slip)
+	for s in _spins:
+		s.rotation.x = fposmod(s.rotation.x + ang, TAU)
 
 
-## Mainkan ketukan sambungan rel untuk tiap gandar yang melintasi sambungan.
-## base = posisi bogie depan kendaraan ini relatif terhadap titik depan rangkaian (<= 0).
-func do_clacks(odometer: float, step: float, base: float, speed_factor: float) -> void:
-	for k in _wheelsets.size():
-		var off := base + _axle_offsets[k]
-		var before := fposmod(odometer + off, JOINT_SPACING)
-		var after := fposmod(odometer + step + off, JOINT_SPACING)
+## Ketukan sambungan rel: dist_lead = jarak gandar depan kendaraan ini di belakang gandar depan rangkaian.
+func do_clacks(odometer: float, step: float, dist_lead: float, speed_factor: float) -> void:
+	for k in 4:
+		var d: float = dist_lead + AX_FROM_LEAD[k]
+		var before := fposmod(odometer - d, JOINT_SPACING)
+		var after := fposmod(odometer + step - d, JOINT_SPACING)
 		if after < before:
 			var p := _clack_players[k]
 			p.stream = Sfx.get_sound("clack_a" if randi() % 2 == 0 else "clack_b")
 			p.pitch_scale = randf_range(0.92, 1.08)
 			p.volume_db = -14.0 + 12.0 * speed_factor
 			p.play()
+
+
+# ---------- Kopel ----------
+
+func end_dir(e: int) -> Vector3:
+	return _base.z if e == 0 else -_base.z
+
+
+func end_pivot(e: int) -> Vector3:
+	return center + _base.y * PIVOT_Y + end_dir(e) * BODY_HALF
+
+
+func hose_point(e: int) -> Vector3:
+	return end_pivot(e) + _base.x * 0.5 + _base.y * 0.25
+
+
+## Tangkai kopel dari ambang ujung kendaraan menuju titik target (kepala kopel di target).
+func set_coupler(e: int, target: Vector3) -> void:
+	var pivot := end_pivot(e)
+	var dir := target - pivot
+	var l := maxf(dir.length(), 0.05)
+	var z := dir / l
+	var x := _base.y.cross(z).normalized()
+	_couplers[e].transform = Transform3D(Basis(x, z.cross(x), z), pivot)
+	_shanks[e].position = Vector3(0, 0, l * 0.5)
+	_shanks[e].scale = Vector3(1, 1, l)
+	_heads[e].position = Vector3(0, 0, l)
+
+
+func free_coupler(e: int) -> void:
+	set_coupler(e, end_pivot(e) + end_dir(e) * 0.55)
+	var p0 := hose_point(e)
+	_seg(_hoses[e][0], p0, p0 + Vector3(0, -0.45, 0) + end_dir(e) * 0.1)
+	_hoses[e][1].visible = false
+
+
+func set_hose(e: int, p0: Vector3, p1: Vector3) -> void:
+	var mid := (p0 + p1) * 0.5 + Vector3(0, -0.22, 0)
+	_seg(_hoses[e][0], p0, mid)
+	_seg(_hoses[e][1], mid, p1)
+
+
+func hide_hose(e: int) -> void:
+	_hoses[e][0].visible = false
+	_hoses[e][1].visible = false
+
+
+func _seg(mi: MeshInstance3D, p0: Vector3, p1: Vector3) -> void:
+	var d := p1 - p0
+	var l := maxf(d.length(), 0.01)
+	var z := d / l
+	var ref := Vector3.UP if absf(z.y) < 0.95 else Vector3.RIGHT
+	var x := ref.cross(z).normalized()
+	mi.transform = Transform3D(Basis(x, z.cross(x), z * l), (p0 + p1) * 0.5)
+	mi.visible = true
+
+
+func _process(delta: float) -> void:
+	for e in 2:
+		_knuckle_angle[e] = move_toward(_knuckle_angle[e], 1.0 if knuckle_open[e] else 0.0, delta * 5.0)
+		_knuckles[e].rotation.y = _knuckle_angle[e] * 1.1
 
 
 # ---------- Model ----------
@@ -101,15 +197,15 @@ func _build_loco() -> void:
 	lamp.albedo_color = Color(1.0, 0.95, 0.7)
 	lamp.emission_enabled = true
 	lamp.emission = Color(1.0, 0.95, 0.7)
-	_add_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)      # rangka bawah
-	_add_box(_body, Vector3(2.8, 2.2, 7.0), Vector3(0, 2.15, 4.0), paint)     # kap panjang (depan)
-	_add_box(_body, Vector3(2.9, 3.4, 5.0), Vector3(0, 2.75, -2.0), paint)    # kabin
-	_add_box(_body, Vector3(2.8, 2.2, 3.0), Vector3(0, 2.15, -6.0), paint)    # kap pendek (belakang)
-	_add_box(_body, Vector3(2.83, 0.3, 7.02), Vector3(0, 1.75, 4.0), yellow)  # garis kuning
-	_add_box(_body, Vector3(2.95, 0.9, 2.2), Vector3(0, 3.6, -2.0), dark)     # jendela samping kabin
-	_add_box(_body, Vector3(2.4, 0.9, 0.06), Vector3(0, 3.6, 0.53), dark)     # kaca depan kabin
-	_add_box(_body, Vector3(0.45, 0.6, 0.45), Vector3(0, 3.5, 3.5), steel)    # knalpot
-	_add_box(_body, Vector3(0.5, 0.25, 0.06), Vector3(0, 2.4, 7.52), lamp)    # lampu depan
+	_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
+	_box(_body, Vector3(2.8, 2.2, 7.0), Vector3(0, 2.15, 4.0), paint)
+	_box(_body, Vector3(2.9, 3.4, 5.0), Vector3(0, 2.75, -2.0), paint)
+	_box(_body, Vector3(2.8, 2.2, 3.0), Vector3(0, 2.15, -6.0), paint)
+	_box(_body, Vector3(2.83, 0.3, 7.02), Vector3(0, 1.75, 4.0), yellow)
+	_box(_body, Vector3(2.95, 0.9, 2.2), Vector3(0, 3.6, -2.0), dark)
+	_box(_body, Vector3(2.4, 0.9, 0.06), Vector3(0, 3.6, 0.53), dark)
+	_box(_body, Vector3(0.45, 0.6, 0.45), Vector3(0, 3.5, 3.5), steel)
+	_box(_body, Vector3(0.5, 0.25, 0.06), Vector3(0, 2.4, 7.52), lamp)
 
 
 func _build_boxcar() -> void:
@@ -117,21 +213,21 @@ func _build_boxcar() -> void:
 	var door := _paint(Color(0.3, 0.14, 0.09), 0.1, 0.8)
 	var roof := _paint(Color(0.6, 0.6, 0.6), 0.2, 0.6)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
-	_add_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
-	_add_box(_body, Vector3(2.9, 2.8, 15.0), Vector3(0, 2.5, 0), red)
-	_add_box(_body, Vector3(3.0, 0.15, 15.1), Vector3(0, 3.98, 0), roof)
+	_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
+	_box(_body, Vector3(2.9, 2.8, 15.0), Vector3(0, 2.5, 0), red)
+	_box(_body, Vector3(3.0, 0.15, 15.1), Vector3(0, 3.98, 0), roof)
 	for i in 7:
 		var z := -6.0 + i * 2.0
 		for sx in [-1.0, 1.0]:
-			_add_box(_body, Vector3(0.05, 2.6, 0.14), Vector3(sx * 1.47, 2.5, z), steel)
+			_box(_body, Vector3(0.05, 2.6, 0.14), Vector3(sx * 1.47, 2.5, z), steel)
 	for sx in [-1.0, 1.0]:
-		_add_box(_body, Vector3(0.06, 2.3, 3.0), Vector3(sx * 1.48, 2.45, 0), door)
+		_box(_body, Vector3(0.06, 2.3, 3.0), Vector3(sx * 1.48, 2.45, 0), door)
 
 
 func _build_tanker() -> void:
 	var tank := _paint(Color(0.72, 0.74, 0.77), 0.8, 0.35)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
-	_add_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
+	_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 1.4
@@ -144,46 +240,92 @@ func _build_tanker() -> void:
 	mi.material_override = tank
 	_body.add_child(mi)
 	for sz in [-5.0, 5.0]:
-		_add_box(_body, Vector3(2.2, 0.5, 0.4), Vector3(0, 1.45, sz), steel)
-	_add_box(_body, Vector3(0.6, 0.05, 13.0), Vector3(0, 4.22, 0), steel)
-	_add_box(_body, Vector3(0.8, 0.4, 0.8), Vector3(0, 4.4, 0), steel)
+		_box(_body, Vector3(2.2, 0.5, 0.4), Vector3(0, 1.45, sz), steel)
+	_box(_body, Vector3(0.6, 0.05, 13.0), Vector3(0, 4.22, 0), steel)
+	_box(_body, Vector3(0.8, 0.4, 0.8), Vector3(0, 4.4, 0), steel)
 
 
-# Kopel di kedua ujung: tangkai + kepala (ujung tepat di COUPLER_TIP), bumper, dan selang udara.
-func _build_couplers() -> void:
+func _build_sills() -> void:
 	var iron := _paint(Color(0.1, 0.1, 0.11), 0.6, 0.5)
-	var hose := _paint(Color(0.02, 0.02, 0.02), 0.0, 0.9)
 	for sz in [-1.0, 1.0]:
-		_add_box(_body, Vector3(0.22, 0.22, 0.9), Vector3(0, 1.1, sz * 7.55), iron)
-		_add_box(_body, Vector3(0.42, 0.3, 0.2), Vector3(0, 1.1, sz * 7.9), iron)
-		for sx in [-0.85, 0.85]:
-			_add_box(_body, Vector3(0.32, 0.32, 0.2), Vector3(sx, 1.15, sz * 7.6), iron)
-		_add_box(_body, Vector3(0.05, 0.5, 0.05), Vector3(0.55, 0.9, sz * 7.35), hose)
+		_box(_body, Vector3(0.5, 0.34, 0.3), Vector3(0, 1.1, sz * 7.35), iron)
 
 
-func _build_bogie(rel: float) -> Node3D:
-	var bogie := Node3D.new()
+func _build_frame() -> void:
+	var frame := Node3D.new()
+	add_child(frame)
+	bogies.append(frame)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
-	var wheel_mat := _paint(Color(0.5, 0.5, 0.52), 0.9, 0.35)
-	_add_box(bogie, Vector3(2.0, 0.16, AXLE_SPACING + 0.4), Vector3(0, 0.95, 0), steel)
-	for sx in [-0.95, 0.95]:
-		_add_box(bogie, Vector3(0.12, 0.22, AXLE_SPACING + 0.7), Vector3(sx, 0.95, 0), steel)
-	for sz in [-0.5, 0.5]:
-		var axle := Node3D.new()
-		axle.position = Vector3(0, WHEEL_CENTER_Y, sz * AXLE_SPACING)
-		bogie.add_child(axle)
-		_wheelsets.append(axle)
-		_axle_offsets.append(rel + sz * AXLE_SPACING)
-		var clack := AudioStreamPlayer3D.new()
-		clack.unit_size = 10.0
-		clack.max_distance = 200.0
-		axle.add_child(clack)
-		_clack_players.append(clack)
-		_add_cylinder(axle, 0.07, 1.6, Vector3.ZERO, wheel_mat)
-		for sx in [-1.0, 1.0]:
-			_add_cylinder(axle, WHEEL_RADIUS, 0.13, Vector3(sx * HALF_GAUGE, 0, 0), wheel_mat)
-			_add_cylinder(axle, WHEEL_RADIUS + 0.035, 0.03, Vector3(sx * (HALF_GAUGE - 0.08), 0, 0), wheel_mat)
-	return bogie
+	var spring := _paint(Color(0.55, 0.45, 0.1), 0.5, 0.4)
+	for sx in [-1.0, 1.0]:
+		_box(frame, Vector3(0.16, 0.24, 3.2), Vector3(sx * 1.05, 0.98, 0), steel)
+		for sz in [-1.2, 1.2]:
+			_cyl_y(frame, 0.09, 0.16, Vector3(sx * 1.05, 1.17, sz), spring)
+	_box(frame, Vector3(2.3, 0.2, 0.5), Vector3(0, 0.98, 0), steel)
+
+
+func _build_axle(_k: int) -> void:
+	var axle := Node3D.new()
+	add_child(axle)
+	_axles.append(axle)
+	var spin := Node3D.new()
+	spin.position = Vector3(0, WHEEL_CENTER_Y, 0)
+	axle.add_child(spin)
+	_spins.append(spin)
+	var steel := _paint(Color(0.5, 0.51, 0.55), 0.9, 0.3)
+	var dark := _paint(Color(0.16, 0.14, 0.13), 0.6, 0.6)
+	var rust := _paint(Color(0.32, 0.2, 0.14), 0.5, 0.65)
+	var white := _paint(Color(0.95, 0.95, 0.9), 0.0, 0.6)
+	var orange := _paint(Color(1.0, 0.5, 0.1), 0.0, 0.6)
+	_cyl_x(spin, 0.09, 1.9, Vector3.ZERO, dark)
+	for sx in [-1.0, 1.0]:
+		var x: float = sx * WC
+		_cyl_x(spin, WHEEL_RADIUS, 0.135, Vector3(x, 0, 0), steel)
+		_cyl_x(spin, WHEEL_RADIUS + 0.04, 0.03, Vector3(sx * (WC - 0.0525), 0, 0), dark)
+		_cyl_x(spin, 0.36, 0.17, Vector3(x, 0, 0), rust)
+		_cyl_x(spin, 0.13, 0.22, Vector3(x + sx * 0.01, 0, 0), steel)
+		_box(spin, Vector3(0.012, 0.2, 0.05), Vector3(x + sx * 0.092, 0.24, 0), white if sx > 0.0 else orange)
+		_box(axle, Vector3(0.26, 0.28, 0.3), Vector3(sx * 1.02, WHEEL_CENTER_Y, 0), dark)
+		_box(axle, Vector3(0.14, 0.18, 0.07), Vector3(x, WHEEL_CENTER_Y - 0.04, 0.5), dark)
+	var clack := AudioStreamPlayer3D.new()
+	clack.unit_size = 10.0
+	clack.max_distance = 200.0
+	axle.add_child(clack)
+	_clack_players.append(clack)
+
+
+func _build_coupler(e: int) -> void:
+	var iron := _paint(Color(0.1, 0.1, 0.11), 0.6, 0.5)
+	var hose_mat := _paint(Color(0.02, 0.02, 0.02), 0.0, 0.9)
+	var c := Node3D.new()
+	add_child(c)
+	_couplers.append(c)
+	var shank := MeshInstance3D.new()
+	var sb := BoxMesh.new()
+	sb.size = Vector3(0.22, 0.22, 1.0)
+	shank.mesh = sb
+	shank.material_override = iron
+	c.add_child(shank)
+	_shanks.append(shank)
+	var head := Node3D.new()
+	c.add_child(head)
+	_heads.append(head)
+	_box(head, Vector3(0.4, 0.3, 0.34), Vector3(0, 0, 0), iron)
+	var hinge := Node3D.new()
+	hinge.position = Vector3(0.2, 0, 0.1)
+	head.add_child(hinge)
+	_knuckles.append(hinge)
+	_box(hinge, Vector3(0.14, 0.26, 0.3), Vector3(-0.07, 0, 0.16), iron)
+	var segs: Array[MeshInstance3D] = []
+	for i in 2:
+		var mi := MeshInstance3D.new()
+		var hb := BoxMesh.new()
+		hb.size = Vector3(0.05, 0.05, 1.0)
+		mi.mesh = hb
+		mi.material_override = hose_mat
+		add_child(mi)
+		segs.append(mi)
+	_hoses.append(segs)
 
 
 func _paint(color: Color, metallic: float, roughness: float) -> StandardMaterial3D:
@@ -194,7 +336,7 @@ func _paint(color: Color, metallic: float, roughness: float) -> StandardMaterial
 	return m
 
 
-func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> void:
+func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
@@ -204,15 +346,26 @@ func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material) -> voi
 	parent.add_child(mi)
 
 
-func _add_cylinder(parent: Node3D, radius: float, thickness: float, pos: Vector3, mat: Material) -> void:
+func _cyl_x(parent: Node3D, radius: float, thickness: float, pos: Vector3, mat: Material) -> void:
+	var mi := _cyl_mesh(radius, thickness, mat)
+	mi.position = pos
+	mi.rotation_degrees = Vector3(0, 0, 90)
+	parent.add_child(mi)
+
+
+func _cyl_y(parent: Node3D, radius: float, height: float, pos: Vector3, mat: Material) -> void:
+	var mi := _cyl_mesh(radius, height, mat)
+	mi.position = pos
+	parent.add_child(mi)
+
+
+func _cyl_mesh(radius: float, height: float, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = radius
 	cyl.bottom_radius = radius
-	cyl.height = thickness
-	cyl.radial_segments = 32
+	cyl.height = height
+	cyl.radial_segments = 32 if radius > 0.2 else 16
 	mi.mesh = cyl
-	mi.position = pos
-	mi.rotation_degrees = Vector3(0, 0, 90)
 	mi.material_override = mat
-	parent.add_child(mi)
+	return mi

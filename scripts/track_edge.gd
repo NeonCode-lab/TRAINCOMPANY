@@ -1,20 +1,38 @@
 class_name TrackEdge
 extends Node3D
-## Satu ruas rel antara dua TrackNode (kurva Bezier) beserta rel, bantalan, dan balast.
+## Satu ruas rel (kurva Bezier): rel berprofil (kepala, badan, kaki), bantalan, balast, cant di
+## tikungan, dan bagian wesel (lidah yang bergerak, jantung/frog, rel penuntun) bila ada di wesel.
 
-const GAUGE := 1.435
+const GAUGE := 1.435                       # jarak antar sisi dalam kepala rel (m)
+const HEAD_W := 0.07
+const RC := GAUGE / 2.0 + HEAD_W / 2.0     # sumbu kepala rel dari sumbu jalur (0,7525 m)
 const SLEEPER_SPACING := 0.6
-const RAIL_STEP := 1.0
-const RAIL_Y := 0.285
+const RAIL_STEP := 0.5
+const BLADE_LEN := 7.0                     # panjang lidah wesel (m)
+const BLADE_GAP := 0.11                    # bukaan ujung lidah (m)
+const FROG_HALF_GAP := 0.3                 # setengah celah rel di jantung wesel (m)
+const CHECK_OFFSET := 0.6375               # rel penuntun dari sumbu jalur (m)
 
 static var _mats := {}
 
 var a: TrackNode
 var b: TrackNode
-var out_a := Vector3.ZERO  # arah horizontal menjauhi node a sepanjang rel
-var out_b := Vector3.ZERO  # arah horizontal menjauhi node b sepanjang rel
+var out_a := Vector3.ZERO
+var out_b := Vector3.ZERO
 var curve := Curve3D.new()
 var length := 0.0
+
+var blade_end := -1         # 0 = lidah di ujung a, 1 = di ujung b, -1 = bukan wesel
+var blade_side := 0         # sisi (+1 kiri, -1 kanan, kerangka ruas) rel dalam yang menjadi lidah
+var blade_len := BLADE_LEN
+var blade_target := 0.0     # 0 = lidah menempel (rute aktif), 1 = terbuka
+var frog_s := -1.0          # jarak jantung wesel dari ujung a (m), -1 = tidak ada
+var draws_frog := false
+var frog_other := Vector3.ZERO
+
+var _blade_open := 0.0
+var _parts: Array[Node3D] = []
+var _blade_mm: Array[MultiMeshInstance3D] = []
 
 
 func setup(na: TrackNode, nb: TrackNode, oa: Vector3, ob: Vector3) -> void:
@@ -29,7 +47,7 @@ func setup(na: TrackNode, nb: TrackNode, oa: Vector3, ob: Vector3) -> void:
 	curve.add_point(na.pos, Vector3.ZERO, Vector3(oa.x * h, dy / 3.0, oa.z * h))
 	curve.add_point(nb.pos, Vector3(ob.x * h, -dy / 3.0, ob.z * h), Vector3.ZERO)
 	length = curve.get_baked_length()
-	build_meshes()
+	rebuild_meshes()
 
 
 func other(n: TrackNode) -> TrackNode:
@@ -44,7 +62,6 @@ func point_at(s: float) -> Vector3:
 	return curve.sample_baked(clampf(s, 0.0, length))
 
 
-## Arah rel (satuan, searah s bertambah dari node a ke b).
 func tangent_at(s: float) -> Vector3:
 	var p0 := curve.sample_baked(clampf(s - 0.25, 0.0, length))
 	var p1 := curve.sample_baked(clampf(s + 0.25, 0.0, length))
@@ -60,7 +77,33 @@ func grade() -> float:
 	return absf(b.pos.y - a.pos.y) / maxf(horiz, 0.001)
 
 
-## Radius tikungan terkecil sepanjang ruas (m), dihitung dari tiga titik berurutan.
+## Kelengkungan bertanda di jarak s (1/m): positif = belok kiri (searah a ke b).
+func curvature_at(s: float) -> float:
+	var s0 := clampf(s - 1.0, 0.0, length)
+	var s1 := clampf(s + 1.0, 0.0, length)
+	if s1 - s0 < 0.5:
+		return 0.0
+	var t0 := tangent_at(s0)
+	var t1 := tangent_at(s1)
+	return atan2(t0.cross(t1).y, t0.dot(t1)) / (s1 - s0)
+
+
+## Tinggi cant (m): h = 11,8 * V^2 / R dengan kecepatan rancangan 40 km/j, maksimum 150 mm.
+func cant_at(s: float) -> float:
+	return minf(18.88 * absf(curvature_at(s)), 0.15)
+
+
+## Orientasi permukaan jalur (z = arah gerak, x = kiri, y = atas) termasuk kemiringan cant.
+## dir = -1 untuk kendaraan yang bergerak dari b ke a.
+func surface_basis(s: float, dir: int = 1) -> Basis:
+	var z := tangent_at(s) * float(dir)
+	var x := Vector3.UP.cross(z).normalized()
+	var y := z.cross(x)
+	var theta := asin(minf(cant_at(s) / 1.5, 0.99))
+	var phi := -signf(curvature_at(s)) * theta * float(dir)
+	return Basis(z, phi) * Basis(x, y, z)
+
+
 func min_radius() -> float:
 	var best := INF
 	var step := 2.0
@@ -83,48 +126,171 @@ static func _circumradius(p0: Vector3, p1: Vector3, p2: Vector3) -> float:
 	return side_a * side_b * side_c / (2.0 * cross)
 
 
-func _basis_at(s: float) -> Basis:
-	var z := tangent_at(s)
-	var x := Vector3.UP.cross(z).normalized()
-	var y := z.cross(x)
-	return Basis(x, y, z)
+# ---------- Wesel ----------
+
+func set_turnout(end: int, side: int, frog: float, owner: bool, other_dir: Vector3, blen: float) -> void:
+	var same := end == blade_end and side == blade_side and is_equal_approx(frog, frog_s) and owner == draws_frog and is_equal_approx(blen, blade_len)
+	blade_end = end
+	blade_side = side
+	frog_s = frog
+	draws_frog = owner
+	frog_other = other_dir
+	blade_len = blen
+	if not same:
+		rebuild_meshes()
 
 
-func build_meshes() -> void:
-	var rail_count := int(length / RAIL_STEP)
-	var sleeper_count := int(length / SLEEPER_SPACING)
-	var rails := _make_instance(Vector3(0.07, 0.17, 1.0), rail_count * 2, _mat(Color(0.6, 0.6, 0.63), 0.9, 0.3))
-	var ballast := _make_instance(Vector3(3.4, 0.14, 1.0), rail_count, _mat(Color(0.35, 0.34, 0.33), 0.0, 1.0))
-	var sleepers := _make_instance(Vector3(2.6, 0.2, 0.25), sleeper_count, _mat(Color(0.25, 0.17, 0.1), 0.0, 0.9))
+func clear_turnout() -> void:
+	if blade_end < 0 and frog_s < 0.0 and not draws_frog:
+		return
+	blade_end = -1
+	blade_side = 0
+	frog_s = -1.0
+	draws_frog = false
+	blade_target = 0.0
+	_blade_open = 0.0
+	rebuild_meshes()
 
-	for i in rail_count:
+
+func _process(delta: float) -> void:
+	if blade_end >= 0 and not is_equal_approx(_blade_open, blade_target):
+		_blade_open = move_toward(_blade_open, blade_target, delta / 0.6)
+		_update_blades()
+
+
+# ---------- Mesh ----------
+
+func rebuild_meshes() -> void:
+	for p in _parts:
+		remove_child(p)
+		p.queue_free()
+	_parts.clear()
+	_blade_mm.clear()
+	var heads: Array[Transform3D] = []
+	var webs: Array[Transform3D] = []
+	var feet: Array[Transform3D] = []
+	var n := int(length / RAIL_STEP)
+	for i in n:
 		var s := (i + 0.5) * RAIL_STEP
-		var bs := _basis_at(s)
-		var scaled := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.05)
+		var bs := surface_basis(s)
+		var sc := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.04)
 		var p := point_at(s)
-		ballast.multimesh.set_instance_transform(i, Transform3D(scaled, p + bs.y * 0.07))
 		for k in 2:
-			var side := -1.0 if k == 0 else 1.0
-			var pos := p + bs.y * RAIL_Y + bs.x * side * GAUGE * 0.5
-			rails.multimesh.set_instance_transform(i * 2 + k, Transform3D(scaled, pos))
+			var side := -1 if k == 0 else 1
+			if not _skip_rail(s, side):
+				_rail_piece(heads, webs, feet, p, bs, sc, side * RC)
+	if frog_s >= 0.0:
+		_check_rail(heads, webs, feet)
+		if draws_frog:
+			_add_frog()
+	var steel := _mat(Color(0.6, 0.6, 0.63), 0.9, 0.3)
+	_make_mm(heads, Vector3(HEAD_W, 0.05, 1.0), steel)
+	_make_mm(webs, Vector3(0.025, 0.10, 1.0), steel)
+	_make_mm(feet, Vector3(0.15, 0.02, 1.0), steel)
 
-	for i in sleeper_count:
+	var ballast: Array[Transform3D] = []
+	for i in int(length / 1.0):
+		var s := (i + 0.5)
+		var bs := surface_basis(s)
+		ballast.append(Transform3D(Basis(bs.x, bs.y, bs.z * 1.04), point_at(s) + bs.y * 0.07))
+	_make_mm(ballast, Vector3(3.4, 0.14, 1.0), _mat(Color(0.35, 0.34, 0.33), 0.0, 1.0))
+	var sleepers: Array[Transform3D] = []
+	for i in int(length / SLEEPER_SPACING):
 		var s := (i + 0.5) * SLEEPER_SPACING
-		var bs := _basis_at(s)
-		sleepers.multimesh.set_instance_transform(i, Transform3D(bs, point_at(s) + bs.y * 0.1))
+		var bs := surface_basis(s)
+		sleepers.append(Transform3D(bs, point_at(s) + bs.y * 0.1))
+	_make_mm(sleepers, Vector3(2.6, 0.2, 0.25), _mat(Color(0.25, 0.17, 0.1), 0.0, 0.9))
+
+	if blade_end >= 0:
+		var m := int(blade_len / RAIL_STEP)
+		var blank: Array[Transform3D] = []
+		blank.resize(m)
+		_blade_mm.append(_make_mm(blank, Vector3(HEAD_W, 0.05, 1.0), steel))
+		_blade_mm.append(_make_mm(blank, Vector3(0.025, 0.10, 1.0), steel))
+		_blade_mm.append(_make_mm(blank, Vector3(0.15, 0.02, 1.0), steel))
+		_update_blades()
 
 
-func _make_instance(size: Vector3, count: int, material: Material) -> MultiMeshInstance3D:
+func _skip_rail(s: float, side: int) -> bool:
+	if blade_end >= 0 and side == blade_side:
+		var t := s if blade_end == 0 else length - s
+		if t < blade_len:
+			return true
+	if frog_s >= 0.0 and side == blade_side and absf(s - frog_s) < FROG_HALF_GAP:
+		return true
+	return false
+
+
+func _rail_piece(heads: Array[Transform3D], webs: Array[Transform3D], feet: Array[Transform3D], p: Vector3, bs: Basis, sc: Basis, lat: float) -> void:
+	var base := p + bs.x * lat
+	heads.append(Transform3D(sc, base + bs.y * 0.345))
+	webs.append(Transform3D(sc, base + bs.y * 0.27))
+	feet.append(Transform3D(sc, base + bs.y * 0.21))
+
+
+func _update_blades() -> void:
+	if _blade_mm.is_empty():
+		return
+	var m := int(blade_len / RAIL_STEP)
+	for j in m:
+		var t := (j + 0.5) * RAIL_STEP
+		var s := t if blade_end == 0 else length - t
+		var bs := surface_basis(s)
+		var sc := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.04)
+		var gap := -float(blade_side) * BLADE_GAP * _blade_open * (1.0 - t / blade_len)
+		var base := point_at(s) + bs.x * (float(blade_side) * RC + gap)
+		_blade_mm[0].multimesh.set_instance_transform(j, Transform3D(sc, base + bs.y * 0.345))
+		_blade_mm[1].multimesh.set_instance_transform(j, Transform3D(sc, base + bs.y * 0.27))
+		_blade_mm[2].multimesh.set_instance_transform(j, Transform3D(sc, base + bs.y * 0.21))
+
+
+func _check_rail(heads: Array[Transform3D], webs: Array[Transform3D], feet: Array[Transform3D]) -> void:
+	var s := frog_s - 1.25
+	while s <= frog_s + 1.25:
+		var bs := surface_basis(s)
+		var sc := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.04)
+		_rail_piece(heads, webs, feet, point_at(s), bs, sc, -float(blade_side) * CHECK_OFFSET)
+		s += RAIL_STEP
+
+
+func _add_frog() -> void:
+	var mat := _mat(Color(0.22, 0.22, 0.25), 0.7, 0.5)
+	var bs := surface_basis(frog_s)
+	var pos := point_at(frog_s) + bs.y * 0.325
+	_frog_plate(Transform3D(bs, pos), mat)
+	var z := frog_other
+	z.y = 0.0
+	if z.length() > 0.01:
+		z = z.normalized()
+		var x := Vector3.UP.cross(z).normalized()
+		_frog_plate(Transform3D(Basis(x, z.cross(x), z), pos), mat)
+
+
+func _frog_plate(xf: Transform3D, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.3, 0.09, 1.4)
+	mi.mesh = box
+	mi.material_override = mat
+	mi.transform = xf
+	add_child(mi)
+	_parts.append(mi)
+
+
+func _make_mm(xforms: Array[Transform3D], size: Vector3, mat: Material) -> MultiMeshInstance3D:
 	var box := BoxMesh.new()
 	box.size = size
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = box
-	mm.instance_count = count
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
-	mi.material_override = material
+	mi.material_override = mat
 	add_child(mi)
+	_parts.append(mi)
 	return mi
 
 
