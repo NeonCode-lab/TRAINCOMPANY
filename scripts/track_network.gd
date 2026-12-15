@@ -1,7 +1,8 @@
 class_name TrackNetwork
 extends Node3D
 ## Jaringan rel: node dan ruas (TrackEdge). Pemain bebas menyambung rel dan membuat wesel
-## (percabangan). Kereta memilih jalur lewat state wesel.
+## (percabangan). Kereta memilih jalur lewat state wesel. Wesel punya lidah yang bergerak,
+## jantung (frog), dan rel penuntun yang diatur di _refresh_turnouts().
 
 signal changed
 signal edge_split(old_edge: TrackEdge, first: TrackEdge, second: TrackEdge)
@@ -318,9 +319,10 @@ func _lateral(e: TrackEdge, n: TrackNode, travel: Vector3) -> float:
 	return (v - travel * v.dot(travel)).length()
 
 
-# ---------- Penanda visual ----------
+# ---------- Penanda visual dan bagian wesel ----------
 
 func _refresh_indicators() -> void:
+	_refresh_turnouts()
 	for m in _indicators:
 		m.queue_free()
 	_indicators.clear()
@@ -355,3 +357,57 @@ func _glow(color: Color) -> StandardMaterial3D:
 	m.emission = color
 	m.emission_energy_multiplier = 1.5
 	return m
+
+
+# Atur lidah, jantung (frog), dan rel penuntun di setiap wesel.
+func _refresh_turnouts() -> void:
+	var used := {}
+	for n in nodes:
+		var br := switch_branches(n)
+		if br.is_empty():
+			continue
+		var selected: TrackEdge = br[n.switch_index % br.size()]
+		var s_edge: TrackEdge = br[0]
+		var d_edge: TrackEdge = br[1]
+		if used.has(s_edge) or used.has(d_edge):
+			continue
+		var frog_t := _frog_distance(s_edge, d_edge, n)
+		var blen := TrackEdge.BLADE_LEN
+		if frog_t > 0.0:
+			blen = clampf(frog_t - 1.5, 2.0, TrackEdge.BLADE_LEN)
+		for e in br:
+			var o: TrackEdge = d_edge if e == s_edge else s_edge
+			var end := 0 if e.a == n else 1
+			var fs := -1.0
+			var od := Vector3.ZERO
+			if frog_t > 0.0:
+				fs = frog_t if end == 0 else e.length - frog_t
+				var os := frog_t if o.a == n else o.length - frog_t
+				od = o.tangent_at(os)
+			e.set_turnout(end, _inner_side(e, o, n), fs, e == s_edge, od, blen)
+			e.blade_target = 0.0 if e == selected else 1.0
+			used[e] = true
+	for e in edges:
+		if not used.has(e):
+			e.clear_turnout()
+
+
+# Sisi (kerangka ruas e) tempat ruas o berada: rel dalam e di sisi itu menjadi lidah wesel.
+func _inner_side(e: TrackEdge, o: TrackEdge, n: TrackNode) -> int:
+	var se := minf(12.0, e.length * 0.5) if e.a == n else maxf(e.length - 12.0, e.length * 0.5)
+	var so := minf(12.0, o.length * 0.5) if o.a == n else maxf(o.length - 12.0, o.length * 0.5)
+	var x := Vector3.UP.cross(e.tangent_at(se)).normalized()
+	return 1 if (o.point_at(so) - e.point_at(se)).dot(x) > 0.0 else -1
+
+
+# Jarak dari node wesel ke titik tempat rel dalam kedua cabang bersilangan (jantung), atau -1.
+func _frog_distance(s_edge: TrackEdge, d_edge: TrackEdge, n: TrackNode) -> float:
+	var limit := minf(s_edge.length, d_edge.length) - 1.0
+	var t := 1.0
+	while t < limit:
+		var ps := s_edge.point_at(t if s_edge.a == n else s_edge.length - t)
+		var pd := d_edge.point_at(t if d_edge.a == n else d_edge.length - t)
+		if Vector2(ps.x - pd.x, ps.z - pd.z).length() >= 2.0 * TrackEdge.RC:
+			return t
+		t += 0.25
+	return -1.0

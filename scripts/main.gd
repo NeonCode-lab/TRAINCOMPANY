@@ -1,5 +1,5 @@
 extends Node3D
-## Scene utama: dunia, jaringan rel, armada kereta, kamera, alat bangun, dan antarmuka sentuh.
+## Scene utama: dunia, jaringan rel, armada kereta, kamera, alat bangun, kontrol masinis, dan UI sentuh.
 
 enum Tool { LOOK, BUILD, TERRAIN, SWITCH, VEHICLE, COUPLER }
 
@@ -7,8 +7,9 @@ const TOOL_NAMES := ["Lihat", "Bangun rel", "Ubah tanah", "Wesel", "Taruh kendar
 const BRUSH_NAMES := ["Naikkan", "Turunkan", "Ratakan", "Haluskan"]
 const RADII := [6.0, 12.0, 20.0, 30.0]
 const AMOUNTS := [0.5, 1.5, 3.0, 6.0]
-const SPEED_NAMES := ["Langsir 12 km/j", "Sedang 36 km/j", "Cepat 79 km/j"]
-const SPEED_LIMITS := [3.5, 10.0, 22.0]
+const SPEED_NAMES := ["Merayap 5 km/j", "Langsir 14 km/j", "Sedang 36 km/j", "Cepat 79 km/j"]
+const SPEED_LIMITS := [1.5, 4.0, 10.0, 22.0]
+const BRAKE_STEPS := [0.0, 0.25, 0.5, 1.0]
 
 var terrain := Terrain.new()
 var network := TrackNetwork.new()
@@ -31,7 +32,7 @@ var _btn_add: Button
 var _btn_remove: Button
 var _btn_auto: Button
 var _btn_select: Button
-var _btn_run: Button
+var _btn_brake: Button
 var _btn_speed: Button
 var _btn_cam: Button
 var _btn_bogie: Button
@@ -83,10 +84,10 @@ func _build_demo() -> void:
 
 func _process(delta: float) -> void:
 	var sel := fleet.selected
-	_btn_run.text = "Berhenti" if sel != null and sel.running else "Jalankan"
 	if sel != null:
 		var si := SPEED_LIMITS.find(sel.max_speed)
-		_btn_speed.text = "Kecepatan: " + (SPEED_NAMES[si] if si >= 0 else SPEED_NAMES[2])
+		_btn_speed.text = "Batas: " + (SPEED_NAMES[si] if si >= 0 else SPEED_NAMES[3])
+		_btn_brake.text = "Rem: DARURAT" if sel.emergency else "Rem: %d%%" % int(sel.brake_cmd * 100.0)
 	_info.text = _describe(sel) if sel != null else "Belum ada lokomotif. Pakai mode Taruh kendaraan."
 	_flush_messages()
 	if _msg_time > 0.0:
@@ -104,7 +105,14 @@ func _describe(c: Consist) -> String:
 		if v.kind == Vehicle.Kind.LOCO:
 			locos += 1
 	var wagons := c.vehicles.size() - locos
-	return "Dikendalikan #%d: %d lokomotif + %d gerbong | %d km/j" % [c.serial, locos, wagons, int(c.speed * 3.6)]
+	var head := "#%d: %d lokomotif + %d gerbong, %.0f ton | %d km/j | Gas %d/8 | Rem %s" % [c.serial, locos, wagons, c.total_mass() / 1000.0, int(c.speed * 3.6), c.throttle, "DARURAT" if c.emergency else "%d%%" % int(c.brake_cmd * 100.0)]
+	var radius := "lurus" if c.hud["radius"] <= 0.0 else "R=%d m" % int(c.hud["radius"])
+	var line := "Traksi %.0f kN | Kopel maks %.0f kN | Tanjakan %.1f%% | Tikungan %s | a samping %.2f m/s2" % [c.hud["tractive"] / 1000.0, c.hud["coupler"] / 1000.0, c.hud["grade"], radius, c.hud["lat"]]
+	if c.hud["slip"]:
+		line += " | RODA SELIP!"
+	if c.derail_time > 0.0:
+		line += " | TERGELINCIR"
+	return head + "\n" + line
 
 
 func _on_tapped(pos: Vector2) -> void:
@@ -159,6 +167,15 @@ func _play(sound_name: String, db: float) -> void:
 	p.play()
 
 
+func _play_hiss() -> void:
+	var p := AudioStreamPlayer.new()
+	p.stream = SfxCoupling.get_sound("hiss")
+	p.volume_db = -8.0
+	add_child(p)
+	p.finished.connect(p.queue_free)
+	p.play()
+
+
 func _start_ambient() -> void:
 	var p := AudioStreamPlayer.new()
 	p.stream = Sfx.get_sound("wind")
@@ -193,11 +210,41 @@ func _clear() -> void:
 	_say("Semua rel dan kendaraan dihapus.")
 
 
-func _toggle_run() -> void:
+func _gas_up() -> void:
 	if fleet.selected == null:
 		_say("Belum ada lokomotif. Taruh lokomotif di mode Taruh kendaraan.")
 		return
-	fleet.selected.toggle()
+	fleet.selected.emergency = false
+	fleet.selected.throttle = mini(fleet.selected.throttle + 1, 8)
+	if fleet.selected.throttle > 0:
+		fleet.selected.brake_cmd = 0.0
+
+
+func _gas_down() -> void:
+	if fleet.selected != null:
+		fleet.selected.throttle = maxi(fleet.selected.throttle - 1, 0)
+
+
+func _cycle_brake() -> void:
+	var sel := fleet.selected
+	if sel == null:
+		return
+	sel.emergency = false
+	var i := BRAKE_STEPS.find(sel.brake_cmd)
+	sel.brake_cmd = BRAKE_STEPS[(i + 1) % BRAKE_STEPS.size()]
+	if sel.brake_cmd > 0.0:
+		sel.throttle = 0
+	_play_hiss()
+
+
+func _emergency() -> void:
+	var sel := fleet.selected
+	if sel == null:
+		return
+	sel.emergency = true
+	sel.throttle = 0
+	_play_hiss()
+	_say("REM DARURAT! Tekan Rem untuk melepas.")
 
 
 func _cycle_speed() -> void:
@@ -331,11 +378,11 @@ func _refresh_ui() -> void:
 			Tool.TERRAIN:
 				_hint.text = "Ketuk tanah untuk membentuk kontur. Tanah di bawah rel tetap rata"
 			Tool.SWITCH:
-				_hint.text = "Ketuk wesel (garis kuning = jalur aktif) untuk mengalihkan"
+				_hint.text = "Ketuk wesel untuk mengalihkan lidah (garis kuning = jalur aktif)"
 			Tool.VEHICLE:
 				_hint.text = "Ketuk rel untuk menaruh kendaraan. + Gerbong menambah di belakang rangkaian terpilih"
 			Tool.COUPLER:
-				_hint.text = "Ketuk sambungan antar kendaraan untuk melepas kopel. Mengopel: pakai kecepatan Langsir lalu dorong ke rangkaian lain"
+				_hint.text = "Ketuk sambungan untuk melepas kopel (harus berhenti dan kopel kendor). Mengopel: batas Merayap, dorong pelan (maks 7 km/j)"
 			_:
 				_hint.text = "Geser = lihat sekeliling | 2 jari = geser kamera | cubit = maju/mundur"
 
@@ -368,14 +415,17 @@ func _build_ui() -> void:
 	_btn_remove = _make_button(bar, "- Gerbong", _remove_last)
 	_btn_auto = _make_button(bar, "Kopel otomatis", _toggle_auto)
 	_btn_select = _make_button(bar, "Ganti rangkaian", _cycle_selected)
-	_btn_run = _make_button(bar, "Jalankan", _toggle_run)
-	_btn_speed = _make_button(bar, "Kecepatan", _cycle_speed)
+	_make_button(bar, "Gas -", _gas_down)
+	_make_button(bar, "Gas +", _gas_up)
+	_btn_brake = _make_button(bar, "Rem", _cycle_brake)
+	_make_button(bar, "Rem darurat", _emergency)
+	_btn_speed = _make_button(bar, "Batas", _cycle_speed)
 	_make_button(bar, "Balik arah", _reverse)
 	_make_button(bar, "Klakson", _honk)
 	_btn_cam = _make_button(bar, "Kamera", _toggle_cam)
 	_btn_bogie = _make_button(bar, "Bogie", _switch_bogie)
 
-	_info = _make_label(layer, -140, -100, 20, Color(0.6, 0.95, 1.0))
+	_info = _make_label(layer, -190, -100, 19, Color(0.6, 0.95, 1.0))
 	_msg = _make_label(layer, -100, -52, 24, Color(1.0, 0.9, 0.4))
 	_hint = _make_label(layer, -48, 0, 18, Color.WHITE)
 

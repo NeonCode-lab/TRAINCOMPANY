@@ -1,6 +1,6 @@
 class_name SfxCoupling
 extends RefCounted
-## Suara kopel menyambung dan tabrakan (prosedural). Nama lain diteruskan ke Sfx.
+## Suara kopel menyambung, tabrakan, dan desis udara rem (prosedural). Nama lain diteruskan ke Sfx.
 ## Catatan: sebaiknya digabung ke sfx.gd suatu saat nanti.
 
 const RATE := 22050
@@ -9,10 +9,11 @@ static var _cache := {}
 
 
 static func get_sound(sound_name: String) -> AudioStreamWAV:
-	if sound_name != "couple" and sound_name != "bump":
+	if sound_name != "couple" and sound_name != "bump" and sound_name != "hiss":
 		return Sfx.get_sound(sound_name)
 	if not _cache.has(sound_name):
-		_cache[sound_name] = Sfx._wav(_couple() if sound_name == "couple" else _bump(), false)
+		var samples := _couple() if sound_name == "couple" else (_bump() if sound_name == "bump" else _hiss())
+		_cache[sound_name] = Sfx._wav(samples, false)
 	return _cache[sound_name]
 
 
@@ -54,4 +55,19 @@ static func _bump() -> PackedFloat32Array:
 		v += sin(TAU * 50.0 * t) * exp(-t * 12.0)
 		v += sin(TAU * 900.0 * t) * exp(-t * 25.0) * 0.3
 		out[i] = v * 0.8
+	return out
+
+
+# Desis udara rem: derau disaring dengan selubung naik cepat lalu turun.
+static func _hiss() -> PackedFloat32Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var n := int(RATE * 1.0)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / RATE
+		lp += 0.5 * (rng.randf_range(-1.0, 1.0) - lp)
+		out[i] = lp * minf(t / 0.03, 1.0) * exp(-t * 3.5) * 0.7
 	return out
