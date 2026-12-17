@@ -1,0 +1,60 @@
+class_name WheelRail
+extends RefCounted
+## Interaksi roda-rel kuasi-statis untuk satu kendaraan di tikungan: percepatan samping tak seimbang
+## terhadap cant, perpindahan beban roda luar-dalam (guling), gaya rayap lateral jenuh pada gandar
+## depan bogie kaku (sudut serang), gaya flens, rasio L/V dan batas Nadal pemanjatan flens.
+
+const G := 9.81
+const GAUGE_C := 1.505           # jarak sumbu kepala rel kiri-kanan (m)
+const FLANGE_ANGLE := 1.2217     # sudut flens 70 derajat
+const CG_HEIGHT := [1.6, 2.1, 2.3]   # tinggi pusat massa bermuatan (m): lokomotif, gerbong barang, gerbong tangki
+const SUSPENSION_FACTOR := 1.2   # ayunan pegas memperbesar tinggi efektif pusat massa
+const CREEP_COEFF := 1.0e7       # koefisien rayap lateral Kalker (N)
+const HALF_WHEELBASE := 1.2      # setengah jarak gandar dalam satu bogie (m)
+const FLANGE_PLAY := 0.0075      # celah flens ke kepala rel per sisi (m)
+
+static var wet := false
+
+
+static func flange_friction() -> float:
+	return 0.20 if wet else 0.35
+
+
+static func adhesion() -> float:
+	return 0.18 if wet else 0.30
+
+
+## Batas Nadal: gaya samping / beban vertikal maksimum sebelum flens memanjat rel.
+static func nadal_limit(mu: float) -> float:
+	var t := tan(FLANGE_ANGLE)
+	return (t - mu) / (1.0 + mu * t)
+
+
+## Hasil: a_u (percepatan samping tak seimbang, + ke luar), lv, limit (Nadal), unload (0 = beban penuh,
+## 1 = roda terangkat), q_out/q_in (beban roda luar/dalam, N), y (gaya flens, N).
+static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictionary:
+	var k := absf(kappa)
+	var cant := minf(18.88 * k, 0.15)
+	var a_u := v * v * k - G * cant / 1.5
+	var q_axle := mass * G / 4.0
+	var f_axle := mass * a_u / 4.0
+	var h: float = CG_HEIGHT[kind] * SUSPENSION_FACTOR
+	var dq := 2.0 * absf(f_axle) * h / GAUGE_C
+	var sgn := 1.0 if a_u >= 0.0 else -1.0
+	var q_out := clampf(q_axle * 0.5 + sgn * dq * 0.5, 0.0, q_axle)
+	var q_in := q_axle - q_out
+	var mu := flange_friction()
+	var alpha := HALF_WHEELBASE * k
+	var f_cr := mu * q_axle * tanh(CREEP_COEFF * alpha / maxf(mu * q_axle, 1.0))
+	var y := f_cr + f_axle
+	var lv_out := maxf(y, 0.0) / maxf(q_out, 1.0)
+	var lv_in := maxf(-y, 0.0) / maxf(q_in, 1.0)
+	return {
+		"a_u": a_u,
+		"lv": maxf(lv_out, lv_in),
+		"limit": nadal_limit(mu),
+		"unload": 1.0 - minf(q_out, q_in) / (q_axle * 0.5),
+		"q_out": q_out,
+		"q_in": q_in,
+		"y": y,
+	}

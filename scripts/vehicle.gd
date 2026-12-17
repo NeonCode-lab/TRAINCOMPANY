@@ -34,8 +34,15 @@ var brake := 0.0
 var slip := 0.0
 var coupler_force := 0.0
 var odo := 0.0
+var handbrake := true               # rem tangan (aktif di rangkaian tanpa lokomotif)
+var lv := 0.0                       # rasio gaya samping/beban vertikal roda (L/V)
+var unload := 0.0                   # pelepasan beban roda (0 = penuh, 1 = terangkat)
+var climb_t := 0.0                  # lama L/V melebihi batas Nadal (s)
+var lift_t := 0.0                   # lama roda hampir terangkat (s)
+var derail_mode := 0                # 0 = normal, 1 = terguling, 2 = flens memanjat rel
 
 var _body := Node3D.new()
+var _flange_mat: StandardMaterial3D
 var _base := Basis.IDENTITY
 var _axles: Array[Node3D] = []
 var _spins: Array[Node3D] = []
@@ -45,6 +52,7 @@ var _shanks: Array[MeshInstance3D] = []
 var _heads: Array[Node3D] = []
 var _knuckles: Array[Node3D] = []
 var _knuckle_angle := [0.0, 0.0]
+var _derail_blend := 0.0
 var _hoses: Array = []              # per ujung: [segmen1, segmen2]
 
 
@@ -60,6 +68,8 @@ func setup(k: int) -> void:
 		_:
 			_build_tanker()
 	_build_sills()
+	_flange_mat = _paint(Color(0.16, 0.14, 0.13), 0.6, 0.6)
+	_flange_mat.emission = Color(1.0, 0.1, 0.05)
 	for j in 2:
 		_build_frame()
 	for k2 in 4:
@@ -78,18 +88,28 @@ func rear_tip() -> Vector3:
 
 ## ap = pose 4 gandar (di jalur, termasuk cant). Rangka bogie dan badan mengikuti.
 func apply(ap: Array[Transform3D]) -> void:
-	for k in 4:
-		_axles[k].transform = ap[k]
 	var mids: Array[Vector3] = []
+	var frame_basis: Array[Basis] = []
 	for j in 2:
 		var f := ap[j * 2]
 		var r := ap[j * 2 + 1]
 		var z := (f.origin - r.origin).normalized()
 		var up := (f.basis.y + r.basis.y).normalized()
 		var x := up.cross(z).normalized()
+		var fb := Basis(x, z.cross(x), z)
 		var mid := (f.origin + r.origin) * 0.5
-		bogies[j].transform = Transform3D(Basis(x, z.cross(x), z), mid)
+		bogies[j].transform = Transform3D(fb, mid)
 		mids.append(mid)
+		frame_basis.append(fb)
+	# Gandar kaku di rangka bogie: sejajar satu sama lain (bukan mengikuti garis singgung rel),
+	# sehingga di tikungan terlihat sudut serang. Gandar depan menempel flens rel luar.
+	var out_sign := -signf(curv)
+	var press := clampf(absf(curv) * 40.0, 0.0, 1.0)
+	for k in 4:
+		var fb2 := frame_basis[k / 2]
+		var lead := (k % 2) == 0
+		var shift := out_sign * WheelRail.FLANGE_PLAY * press * (1.0 if lead else -0.5)
+		_axles[k].transform = Transform3D(fb2, ap[k].origin + fb2.x * shift)
 	center = (mids[0] + mids[1]) * 0.5
 	var zb := ap[0].basis.z
 	if mids[0].distance_to(mids[1]) > 0.5:
@@ -99,10 +119,26 @@ func apply(ap: Array[Transform3D]) -> void:
 	_base = Basis(xb, zb.cross(xb), zb)
 	forward = zb
 	var body_basis := _base * Basis(Vector3.UP, PI) if flipped else _base
-	_body.transform = Transform3D(body_basis, center)
-	var zf := bogies[0].transform.basis.z
-	var zr := bogies[1].transform.basis.z
+	var body_pos := center
+	if _derail_blend > 0.001:
+		# Tergelincir: badan terguling ke sisi luar (mode 1) atau terangkat dan menyerong (mode 2).
+		var outward := -signf(curv) * _base.x
+		if derail_mode == 1:
+			body_basis = Basis(forward, -signf(curv) * -0.6 * _derail_blend) * body_basis
+			body_pos += outward * 0.5 * _derail_blend
+		else:
+			body_basis = Basis(Vector3.UP, 0.2 * _derail_blend) * body_basis
+			body_pos += _base.y * 0.25 * _derail_blend
+	_body.transform = Transform3D(body_basis, body_pos)
+	var zf := frame_basis[0].z
+	var zr := frame_basis[1].z
 	curv = atan2(zr.cross(zf).y, zr.dot(zf)) / BOGIE_SPACING
+
+
+## Flens memerah sesuai beban samping (0..1 = L/V mendekati batas Nadal).
+func set_flange_stress(r: float) -> void:
+	_flange_mat.emission_enabled = r > 0.05
+	_flange_mat.emission_energy_multiplier = clampf(r, 0.0, 1.0) * 3.0
 
 
 func spin(distance: float, driven_slip: float) -> void:
@@ -181,6 +217,7 @@ func _seg(mi: MeshInstance3D, p0: Vector3, p1: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
+	_derail_blend = move_toward(_derail_blend, 1.0 if derail_mode > 0 else 0.0, delta * 2.0)
 	for e in 2:
 		_knuckle_angle[e] = move_toward(_knuckle_angle[e], 1.0 if knuckle_open[e] else 0.0, delta * 5.0)
 		_knuckles[e].rotation.y = _knuckle_angle[e] * 1.1
@@ -247,8 +284,12 @@ func _build_tanker() -> void:
 
 func _build_sills() -> void:
 	var iron := _paint(Color(0.1, 0.1, 0.11), 0.6, 0.5)
+	var yellow := _paint(Color(0.95, 0.8, 0.1), 0.2, 0.5)
 	for sz in [-1.0, 1.0]:
-		_box(_body, Vector3(0.5, 0.34, 0.3), Vector3(0, 1.1, sz * 7.35), iron)
+		_box(_body, Vector3(0.6, 0.4, 0.34), Vector3(0, 1.1, sz * 7.33), iron)
+		# tuas pelepas kopel (cut lever) di sisi kiri ujung kendaraan
+		_box(_body, Vector3(0.05, 0.05, 0.9), Vector3(1.35, 1.25, sz * 7.0), yellow)
+		_box(_body, Vector3(0.9, 0.05, 0.05), Vector3(0.9, 1.25, sz * 7.45), yellow)
 
 
 func _build_frame() -> void:
@@ -281,7 +322,7 @@ func _build_axle(_k: int) -> void:
 	for sx in [-1.0, 1.0]:
 		var x: float = sx * WC
 		_cyl_x(spin, WHEEL_RADIUS, 0.135, Vector3(x, 0, 0), steel)
-		_cyl_x(spin, WHEEL_RADIUS + 0.04, 0.03, Vector3(sx * (WC - 0.0525), 0, 0), dark)
+		_cyl_x(spin, WHEEL_RADIUS + 0.04, 0.03, Vector3(sx * (WC - 0.0525), 0, 0), _flange_mat)
 		_cyl_x(spin, 0.36, 0.17, Vector3(x, 0, 0), rust)
 		_cyl_x(spin, 0.13, 0.22, Vector3(x + sx * 0.01, 0, 0), steel)
 		_box(spin, Vector3(0.012, 0.2, 0.05), Vector3(x + sx * 0.092, 0.24, 0), white if sx > 0.0 else orange)
@@ -302,7 +343,7 @@ func _build_coupler(e: int) -> void:
 	_couplers.append(c)
 	var shank := MeshInstance3D.new()
 	var sb := BoxMesh.new()
-	sb.size = Vector3(0.22, 0.22, 1.0)
+	sb.size = Vector3(0.28, 0.28, 1.0)
 	shank.mesh = sb
 	shank.material_override = iron
 	c.add_child(shank)
@@ -310,12 +351,12 @@ func _build_coupler(e: int) -> void:
 	var head := Node3D.new()
 	c.add_child(head)
 	_heads.append(head)
-	_box(head, Vector3(0.4, 0.3, 0.34), Vector3(0, 0, 0), iron)
+	_box(head, Vector3(0.5, 0.38, 0.42), Vector3(0, 0, 0), iron)
 	var hinge := Node3D.new()
-	hinge.position = Vector3(0.2, 0, 0.1)
+	hinge.position = Vector3(0.25, 0, 0.12)
 	head.add_child(hinge)
 	_knuckles.append(hinge)
-	_box(hinge, Vector3(0.14, 0.26, 0.3), Vector3(-0.07, 0, 0.16), iron)
+	_box(hinge, Vector3(0.2, 0.34, 0.4), Vector3(-0.1, 0, 0.2), iron)
 	var segs: Array[MeshInstance3D] = []
 	for i in 2:
 		var mi := MeshInstance3D.new()

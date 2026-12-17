@@ -15,7 +15,11 @@ const LOCO_F_START := 3.2e5    # gaya tarik maksimum (N)
 const SERVICE_DECEL := 0.75    # perlambatan rem dinas penuh (m/s^2)
 const EMERGENCY_DECEL := 1.1
 const MAX_SPEED := 22.0
-const A_LIMIT := 2.0           # batas percepatan samping tak seimbang sebelum tergelincir (m/s^2)
+const BUFFER_TRAVEL := 0.20    # langkah kopel sebelum penyangga (bumper) saling menekan keras (m)
+const BUFFER_K := 3.0e7        # kekakuan penyangga (N/m)
+const HAND_BRAKE := 0.02       # rem tangan menahan sampai 2% (x berat)
+const CLIMB_TIME := 0.12       # lama L/V di atas batas Nadal sebelum flens memanjat (s)
+const LIFT_TIME := 0.2         # lama roda terangkat sebelum kendaraan terguling (s)
 
 var network: TrackNetwork
 var vehicles: Array[Vehicle] = []
@@ -29,7 +33,7 @@ var serial := 0
 var derail_time := 0.0
 var break_at := -1
 var events: Array[String] = []
-var hud := {"tractive": 0.0, "coupler": 0.0, "grade": 0.0, "radius": 0.0, "lat": 0.0, "slip": false}
+var hud := {"tractive": 0.0, "coupler": 0.0, "grade": 0.0, "radius": 0.0, "lat": 0.0, "slip": false, "lv": 0.0, "limit": 1.2, "unload": 0.0, "a_u": 0.0}
 
 var speed: float:
 	get:
@@ -220,23 +224,32 @@ func remap_split(old: TrackEdge, e1: TrackEdge, e2: TrackEdge) -> void:
 
 # ---------- Simulasi ----------
 
-func tick(delta: float) -> void:
+func tick(delta: float, max_travel := INF) -> void:
 	if trail.is_empty() or vehicles.is_empty():
 		return
 	derail_time = maxf(derail_time - delta, 0.0)
-	if not has_loco():
+	if derail_time <= 0.0:
+		for v in vehicles:
+			v.derail_mode = 0
+	var loco_here := has_loco()
+	if not loco_here:
 		throttle = 0
+	for v in vehicles:
+		v.handbrake = not loco_here
 	_update_brakes(delta)
 	var h := delta / SUBSTEPS
 	var moved := 0.0
 	for _s in SUBSTEPS:
 		moved += _substep(h)
+	if moved > max_travel:
+		moved = max_travel
+		vehicles[0].vel = minf(vehicles[0].vel, max_travel / maxf(delta, 0.0001))
 	_advance(moved)
 	for v in vehicles:
 		v.odo += v.vel * delta
 		v.spin(v.vel * delta, v.slip if v.kind == Vehicle.Kind.LOCO else 0.0)
 	refresh_poses()
-	_check_derail()
+	_check_derail(delta)
 	_update_hud()
 	_update_audio(delta)
 
@@ -273,6 +286,8 @@ func _substep(h: float) -> float:
 			grav -= clampf(grav, -m * G * 0.02, m * G * 0.02)   # rem tangan menahan gaya berat sampai 2%
 		var f_drive := _f[i] + trac + grav
 		var f_stop := _resist(i, absf(v)) + veh.brake * (EMERGENCY_DECEL if emergency else SERVICE_DECEL) * m
+		if veh.handbrake:
+			f_stop += HAND_BRAKE * m * G
 		if absf(v) <= 0.001:
 			# diam: gesekan statis menahan sampai gaya penggerak melebihinya (bisa ke dua arah)
 			if absf(f_drive) > f_stop:
@@ -303,7 +318,10 @@ func _coupler_force(k: int) -> float:
 		return maxf(COUPLER_K * (e - SLACK) + cc * rate, 0.0)
 	if e < -SLACK:
 		var cc := c if rate < 0.0 else c * 3.0
-		return minf(COUPLER_K * (e + SLACK) + cc * rate, 0.0)
+		var spring := COUPLER_K * (e + SLACK)
+		if e < -(SLACK + BUFFER_TRAVEL):
+			spring += BUFFER_K * (e + SLACK + BUFFER_TRAVEL)    # penyangga: tubuh kendaraan tidak saling menembus
+		return minf(spring + cc * rate, 0.0)
 	return 0.0
 
 
@@ -314,7 +332,7 @@ func _traction(veh: Vehicle, v: float) -> float:
 	if v >= max_speed:
 		thr = 0.0
 	var demand := minf(LOCO_F_START, LOCO_POWER / maxf(v, 0.5)) * thr
-	var limit := 0.30 / (1.0 + 0.02 * v) * veh.mass * G    # adhesi turun terhadap kecepatan
+	var limit := WheelRail.adhesion() / (1.0 + 0.02 * v) * veh.mass * G    # adhesi turun terhadap kecepatan
 	if demand > limit:
 		veh.slip = minf((demand / limit - 1.0) * 0.6 + 0.1, 0.7)
 		return limit * 0.75
@@ -332,18 +350,56 @@ func _resist(i: int, v: float) -> float:
 	return f
 
 
-func _check_derail() -> void:
-	for i in vehicles.size():
-		var veh := vehicles[i]
-		var k := absf(veh.curv)
-		var a_lat := veh.vel * veh.vel * k
-		var a_eq := G * minf(18.88 * k, 0.15) / 1.5       # dikompensasi cant
-		if veh.vel > 3.0 and absf(a_lat - a_eq) > A_LIMIT and derail_time <= 0.0:
-			derail_time = 6.0
-			throttle = 0
-			speed = 0.0
-			events.append("Tergelincir di tikungan! Terlalu cepat. Kereta dinaikkan kembali setelah beberapa detik.")
+# Tergelincir dihitung dari interaksi roda-rel (WheelRail): pemanjatan flens (L/V > batas Nadal)
+# atau roda terangkat/terguling (beban roda dalam hilang). Penyebab dijelaskan ke pemain.
+func _check_derail(delta: float) -> void:
+	var worst_lv := 0.0
+	var worst_ratio := 0.0
+	var worst_unload := 0.0
+	var worst_au := 0.0
+	var limit := WheelRail.nadal_limit(WheelRail.flange_friction())
+	for veh in vehicles:
+		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv)
+		veh.lv = ev["lv"]
+		veh.unload = ev["unload"]
+		limit = ev["limit"]
+		var stress := clampf(float(ev["lv"]) / float(ev["limit"]), 0.0, 1.0)
+		veh.set_flange_stress(stress if veh.vel > 1.0 else 0.0)
+		if stress > worst_ratio:
+			worst_ratio = stress
+			worst_lv = ev["lv"]
+		worst_unload = maxf(worst_unload, ev["unload"])
+		if absf(float(ev["a_u"])) > absf(worst_au):
+			worst_au = ev["a_u"]
+		if derail_time > 0.0 or veh.vel < 3.0:
+			veh.climb_t = 0.0
+			veh.lift_t = 0.0
+			continue
+		veh.climb_t = veh.climb_t + delta if ev["lv"] > ev["limit"] else maxf(veh.climb_t - delta, 0.0)
+		veh.lift_t = veh.lift_t + delta if ev["unload"] > 0.98 else maxf(veh.lift_t - delta, 0.0)
+		var radius := 1.0 / maxf(absf(veh.curv), 0.0001)
+		if veh.climb_t > CLIMB_TIME:
+			veh.derail_mode = 2
+			_derail("%s: flens memanjat rel di tikungan R=%d m pada %d km/j. L/V = %.2f melebihi batas Nadal %.2f (percepatan samping tak seimbang %.1f m/s2)." % [Vehicle.KIND_NAMES[veh.kind], int(radius), int(veh.vel * 3.6), ev["lv"], ev["limit"], ev["a_u"]])
 			return
+		if veh.lift_t > LIFT_TIME:
+			veh.derail_mode = 1
+			_derail("%s terguling di tikungan R=%d m pada %d km/j. Beban roda dalam hilang (percepatan samping tak seimbang %.1f m/s2, pusat massa tinggi)." % [Vehicle.KIND_NAMES[veh.kind], int(radius), int(veh.vel * 3.6), ev["a_u"]])
+			return
+	hud["lv"] = worst_lv
+	hud["limit"] = limit
+	hud["unload"] = worst_unload
+	hud["a_u"] = worst_au
+
+
+func _derail(reason: String) -> void:
+	derail_time = 6.0
+	throttle = 0
+	speed = 0.0
+	for v in vehicles:
+		v.climb_t = 0.0
+		v.lift_t = 0.0
+	events.append("TERGELINCIR! " + reason + " Kereta dinaikkan kembali dalam beberapa detik.")
 
 
 func _update_hud() -> void:
@@ -372,7 +428,7 @@ func _traction_estimate(veh: Vehicle) -> float:
 	if v >= max_speed:
 		thr = 0.0
 	var demand := minf(LOCO_F_START, LOCO_POWER / maxf(v, 0.5)) * thr
-	var limit := 0.30 / (1.0 + 0.02 * v) * veh.mass * G
+	var limit := WheelRail.adhesion() / (1.0 + 0.02 * v) * veh.mass * G
 	return minf(demand, limit * 0.75) if demand > limit else demand
 
 
@@ -414,6 +470,14 @@ func _advance(step: float) -> void:
 	while front_u >= edge.length:
 		var over := front_u - edge.length
 		var node: TrackNode = edge.b if int(seg.dir) > 0 else edge.a
+		if network.trailing_against(node, edge):
+			# Roda masuk dari ujung cabang saat lidah wesel menutup cabang lain: lidah terlindas dan dipaksa pindah.
+			var spd := vehicles[0].vel
+			network.force_switch(node, edge)
+			if spd > 4.0:
+				_derail("Roda menabrak lidah wesel yang terbuka dari arah ujung (wesel salah posisi) pada %d km/j." % int(spd * 3.6))
+				return
+			events.append("Wesel terlindas dari arah ujung (salah posisi); lidah dipaksa pindah. Atur wesel sebelum lewat.")
 		var nxt = network.route(node, edge)
 		if nxt == null:
 			front_u = edge.length
