@@ -1,7 +1,7 @@
 class_name Fleet
 extends Node3D
 ## Semua rangkaian kereta: menaruh kendaraan, mengopel lewat benturan (kecepatan dan rahang kopel),
-## melepas kopel (hanya saat kopel kendor), kopel putus, tabrakan, dan pemilihan rangkaian.
+## melepas kopel (hanya saat kopel kendor), kopel putus, tabrakan menyapu (tanpa tembus), dan pemilihan rangkaian.
 
 signal selection_changed
 
@@ -37,7 +37,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	for c in consists.duplicate():
-		c.tick(delta)
+		c.tick(delta, _travel_limit(c))
 		for ev in c.events:
 			message = ev
 		c.events.clear()
@@ -56,6 +56,41 @@ func _process(delta: float) -> void:
 	_beacon.visible = loco != null
 	if loco != null:
 		_beacon.position = loco.center + Vector3.UP * 5.6
+
+
+# Jarak maksimum yang boleh ditempuh rangkaian m pada frame ini supaya tidak menembus rangkaian
+# di depannya (deteksi tabrakan menyapu, aman walau frame rate rendah).
+func _travel_limit(m: Consist) -> float:
+	if m.vehicles.is_empty() or m.speed < 0.02:
+		return INF
+	var tip: Vector3 = m.front_tip()
+	var h: Vector3 = m.heading()
+	var best := INF
+	for o in consists:
+		if o == m or o.vehicles.is_empty():
+			continue
+		for end_pt in [o.rear_tip(), o.front_tip()]:
+			var d: Vector3 = end_pt - tip
+			var along: float = d.dot(h)
+			if along < -0.3 or (d - h * along).length() > 2.2:
+				continue
+			var share := 0.5 if (o.speed > 0.02 and o.heading().dot(h) < -0.3) else 1.0
+			best = minf(best, maxf(along - 0.01, 0.0) * share)
+	return best
+
+
+## True kalau ada badan kendaraan di zona lidah wesel (6 m dari node): wesel dikunci seperti di lapangan.
+func occupies(node: TrackNode) -> bool:
+	var p := Vector2(node.pos.x, node.pos.z)
+	for c in consists:
+		for v in c.vehicles:
+			var a := Vector2(v.rear_tip().x, v.rear_tip().z)
+			var b := Vector2(v.front_tip().x, v.front_tip().z)
+			var ab := b - a
+			var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+			if (a + ab * t).distance_to(p) < 6.0:
+				return true
+	return false
 
 
 # ---------- Menaruh dan mengubah rangkaian ----------
@@ -238,14 +273,13 @@ func _check_contacts() -> void:
 			var hit_rear: bool = d_rear <= d_front
 			var o_end: Vehicle = o.vehicles[o.vehicles.size() - 1] if hit_rear else o.vehicles[0]
 			var same: float = m.vehicles[0].forward.dot(o_end.forward)
-			if absf(same) < 0.5 or (hit_rear and same < 0.0) or (not hit_rear and same > 0.0):
-				continue
+			var aligned: bool = absf(same) >= 0.35 and ((hit_rear and same > 0.0) or (not hit_rear and same < 0.0))
 			var o_v: float = o_end.vel if hit_rear else -o_end.vel
 			var closing: float = m.vehicles[0].vel - o_v
 			if closing <= 0.02:
 				continue
 			var knuckle_ok: bool = m.vehicles[0].knuckle_open[0] or o_end.knuckle_open[1 if hit_rear else 0]
-			if auto_couple and knuckle_ok and closing <= COUPLE_MAX_SPEED and (hit_rear or o.speed < 0.3):
+			if aligned and auto_couple and knuckle_ok and closing <= COUPLE_MAX_SPEED and (hit_rear or o.speed < 0.3):
 				if not hit_rear:
 					o.reverse()
 				_couple(m, o, tip)

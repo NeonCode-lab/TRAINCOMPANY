@@ -1,7 +1,8 @@
 class_name TrackEdge
 extends Node3D
-## Satu ruas rel (kurva Bezier): rel berprofil (kepala, badan, kaki), bantalan, balast, cant di
-## tikungan, dan bagian wesel (lidah yang bergerak, jantung/frog, rel penuntun) bila ada di wesel.
+## Satu ruas rel (kurva Bezier): rel berprofil (kepala, badan, kaki), sambungan rel dengan pelat penyambung,
+## bantalan, balast, cant di tikungan, dan bagian wesel (lidah yang bergerak, jantung/frog, rel penuntun,
+## bantalan panjang dan balast lebar di zona wesel) bila ruas ini ada di wesel.
 
 const GAUGE := 1.435                       # jarak antar sisi dalam kepala rel (m)
 const HEAD_W := 0.07
@@ -12,6 +13,7 @@ const BLADE_LEN := 7.0                     # panjang lidah wesel (m)
 const BLADE_GAP := 0.11                    # bukaan ujung lidah (m)
 const FROG_HALF_GAP := 0.3                 # setengah celah rel di jantung wesel (m)
 const CHECK_OFFSET := 0.6375               # rel penuntun dari sumbu jalur (m)
+const JOINT_SPACING := 12.0                # jarak sambungan rel (m)
 
 static var _mats := {}
 
@@ -29,6 +31,8 @@ var blade_target := 0.0     # 0 = lidah menempel (rute aktif), 1 = terbuka
 var frog_s := -1.0          # jarak jantung wesel dari ujung a (m), -1 = tidak ada
 var draws_frog := false
 var frog_other := Vector3.ZERO
+var frog_t := 0.0           # jarak jantung dari node wesel (m)
+var turnout_len := 0.0      # panjang zona wesel dari node (bantalan panjang dan balast lebar)
 
 var _blade_open := 0.0
 var _parts: Array[Node3D] = []
@@ -128,14 +132,16 @@ static func _circumradius(p0: Vector3, p1: Vector3, p2: Vector3) -> float:
 
 # ---------- Wesel ----------
 
-func set_turnout(end: int, side: int, frog: float, owner: bool, other_dir: Vector3, blen: float) -> void:
-	var same := end == blade_end and side == blade_side and is_equal_approx(frog, frog_s) and owner == draws_frog and is_equal_approx(blen, blade_len)
+func set_turnout(end: int, side: int, frog: float, owner: bool, other_dir: Vector3, blen: float, frog_dist: float) -> void:
+	var same := end == blade_end and side == blade_side and is_equal_approx(frog, frog_s) and owner == draws_frog and is_equal_approx(blen, blade_len) and is_equal_approx(frog_dist, frog_t)
 	blade_end = end
 	blade_side = side
 	frog_s = frog
 	draws_frog = owner
 	frog_other = other_dir
 	blade_len = blen
+	frog_t = frog_dist
+	turnout_len = frog_dist + 3.0 if frog_dist > 0.0 else 0.0
 	if not same:
 		rebuild_meshes()
 
@@ -147,6 +153,8 @@ func clear_turnout() -> void:
 	blade_side = 0
 	frog_s = -1.0
 	draws_frog = false
+	frog_t = 0.0
+	turnout_len = 0.0
 	blade_target = 0.0
 	_blade_open = 0.0
 	rebuild_meshes()
@@ -191,15 +199,40 @@ func rebuild_meshes() -> void:
 	var ballast: Array[Transform3D] = []
 	for i in int(length / 1.0):
 		var s := (i + 0.5)
+		var zone := _zone_sep(s)
+		if zone < 0.0:
+			continue    # ruas cabang: balast di zona wesel digambar oleh ruas utama
 		var bs := surface_basis(s)
-		ballast.append(Transform3D(Basis(bs.x, bs.y, bs.z * 1.04), point_at(s) + bs.y * 0.07))
+		var wide := Basis(bs.x * ((3.4 + zone) / 3.4), bs.y, bs.z * 1.04)
+		ballast.append(Transform3D(wide, point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.07))
 	_make_mm(ballast, Vector3(3.4, 0.14, 1.0), _mat(Color(0.35, 0.34, 0.33), 0.0, 1.0))
 	var sleepers: Array[Transform3D] = []
 	for i in int(length / SLEEPER_SPACING):
 		var s := (i + 0.5) * SLEEPER_SPACING
+		var zone := _zone_sep(s)
+		if zone < 0.0:
+			continue
 		var bs := surface_basis(s)
-		sleepers.append(Transform3D(bs, point_at(s) + bs.y * 0.1))
+		var long_sleeper := Basis(bs.x * ((2.6 + zone) / 2.6), bs.y, bs.z)
+		sleepers.append(Transform3D(long_sleeper, point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.1))
 	_make_mm(sleepers, Vector3(2.6, 0.2, 0.25), _mat(Color(0.25, 0.17, 0.1), 0.0, 0.9))
+
+	# Sambungan rel: dua pelat penyambung (fishplate) di tiap sisi badan rel dan celah sempit di kepala rel.
+	var plates: Array[Transform3D] = []
+	var gaps: Array[Transform3D] = []
+	var js := JOINT_SPACING
+	while js < length - 1.0:
+		if not _near_turnout_part(js):
+			var jb := surface_basis(js)
+			var jp := point_at(js)
+			for side in [-1.0, 1.0]:
+				var base: Vector3 = jp + jb.x * side * RC
+				for off in [-0.0185, 0.0185]:
+					plates.append(Transform3D(jb, base + jb.x * off + jb.y * 0.275))
+				gaps.append(Transform3D(jb, base + jb.y * 0.345))
+		js += JOINT_SPACING
+	_make_mm(plates, Vector3(0.012, 0.075, 0.5), _mat(Color(0.5, 0.5, 0.54), 0.9, 0.35))
+	_make_mm(gaps, Vector3(HEAD_W + 0.006, 0.052, 0.01), _mat(Color(0.03, 0.03, 0.03), 0.0, 1.0))
 
 	if blade_end >= 0:
 		var m := int(blade_len / RAIL_STEP)
@@ -209,6 +242,26 @@ func rebuild_meshes() -> void:
 		_blade_mm.append(_make_mm(blank, Vector3(0.025, 0.10, 1.0), steel))
 		_blade_mm.append(_make_mm(blank, Vector3(0.15, 0.02, 1.0), steel))
 		_update_blades()
+
+
+# Pelebaran zona wesel (m) di jarak s: -1 = jangan gambar (cabang), 0 = bukan zona wesel.
+func _zone_sep(s: float) -> float:
+	if blade_end < 0 or turnout_len <= 0.0:
+		return 0.0
+	var t := s if blade_end == 0 else length - s
+	if t >= turnout_len:
+		return 0.0
+	if not draws_frog:
+		return -1.0
+	return 1.505 * pow(t / maxf(frog_t, 1.0), 2.0)
+
+
+func _near_turnout_part(s: float) -> bool:
+	if blade_end >= 0:
+		var t := s if blade_end == 0 else length - s
+		if t < blade_len + 1.0:
+			return true
+	return frog_s >= 0.0 and absf(s - frog_s) < 2.0
 
 
 func _skip_rail(s: float, side: int) -> bool:
