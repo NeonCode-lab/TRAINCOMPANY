@@ -1,8 +1,9 @@
 class_name TrackNetwork
 extends Node3D
 ## Jaringan rel: node dan ruas (TrackEdge). Pemain bebas menyambung rel dan membuat wesel
-## (percabangan). Kereta memilih jalur lewat state wesel. Wesel punya lidah yang bergerak,
-## jantung (frog), dan rel penuntun yang diatur di _refresh_turnouts().
+## (percabangan, radius minimal 90 m seperti wesel standar). Kereta memilih jalur lewat state wesel.
+## Wesel punya lidah yang bergerak, jantung (frog), rel penuntun (_refresh_turnouts), kunci saat
+## ada kendaraan di atasnya, dan lidah terlindas bila dilewati dari ujung cabang yang salah posisi.
 
 signal changed
 signal edge_split(old_edge: TrackEdge, first: TrackEdge, second: TrackEdge)
@@ -13,12 +14,14 @@ const MIN_LENGTH := 6.0
 const SNAP_NODE := 6.0
 const SNAP_EDGE := 3.0
 const MAX_NODE_EDGES := 3
+const TURNOUT_MIN_RADIUS := 90.0   # radius minimum cabang wesel (setara wesel standar ~#9)
 
 var terrain: Terrain
 var nodes: Array[TrackNode] = []
 var edges: Array[TrackEdge] = []
 var active: TrackNode
 var message := ""
+var is_occupied := Callable()      # (node) -> bool, diisi Fleet: ada kendaraan di atas wesel?
 
 var _history: Array[TrackEdge] = []
 var _indicators: Array[MeshInstance3D] = []
@@ -195,6 +198,10 @@ func _connect(a: TrackNode, b: TrackNode) -> bool:
 		message = "Tikungan terlalu tajam (radius %d m, minimum %d m)." % [int(radius), int(MIN_RADIUS)]
 		edge.free()
 		return false
+	if (a.edges.size() == 2 or b.edges.size() == 2) and radius < TURNOUT_MIN_RADIUS:
+		message = "Cabang wesel butuh radius minimal %d m (wesel standar), ini %d m. Ketuk titik tujuan yang lebih jauh dan searah." % [int(TURNOUT_MIN_RADIUS), int(radius)]
+		edge.free()
+		return false
 	if grade > MAX_GRADE:
 		message = "Terlalu curam (%.1f%%, maksimum %d%%). Ratakan tanah dulu." % [grade * 100.0, int(MAX_GRADE * 100.0)]
 		edge.free()
@@ -290,10 +297,27 @@ func tap_switch(p: Vector3) -> bool:
 	if best == null:
 		message = "Tidak ada wesel di dekat sini."
 		return false
+	if is_occupied.is_valid() and is_occupied.call(best):
+		message = "Wesel terkunci: ada kendaraan di atas wesel."
+		return false
 	best.switch_index = 1 - best.switch_index
 	_refresh_indicators()
 	message = "Wesel dialihkan ke " + ("jalur lurus." if best.switch_index == 0 else "jalur belok.")
 	return true
+
+
+## True kalau roda masuk dari ujung cabang yang sedang ditutup lidah (wesel salah posisi).
+func trailing_against(node: TrackNode, arrival: TrackEdge) -> bool:
+	var br := switch_branches(node)
+	if br.is_empty() or not br.has(arrival):
+		return false
+	return br[node.switch_index % br.size()] != arrival
+
+
+func force_switch(node: TrackNode, arrival: TrackEdge) -> void:
+	var br := switch_branches(node)
+	node.switch_index = br.find(arrival)
+	_refresh_indicators()
 
 
 ## Ruas berikutnya bagi kereta yang tiba di node lewat ruas arrival.
@@ -384,7 +408,7 @@ func _refresh_turnouts() -> void:
 				fs = frog_t if end == 0 else e.length - frog_t
 				var os := frog_t if o.a == n else o.length - frog_t
 				od = o.tangent_at(os)
-			e.set_turnout(end, _inner_side(e, o, n), fs, e == s_edge, od, blen)
+			e.set_turnout(end, _inner_side(e, o, n), fs, e == s_edge, od, blen, frog_t)
 			e.blade_target = 0.0 if e == selected else 1.0
 			used[e] = true
 	for e in edges:

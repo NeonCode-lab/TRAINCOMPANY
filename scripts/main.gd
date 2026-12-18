@@ -34,6 +34,7 @@ var _btn_auto: Button
 var _btn_select: Button
 var _btn_brake: Button
 var _btn_speed: Button
+var _btn_wet: Button
 var _btn_cam: Button
 var _btn_bogie: Button
 var _hint: Label
@@ -48,6 +49,7 @@ func _ready() -> void:
 	network.terrain = terrain
 	add_child(network)
 	fleet.network = network
+	network.is_occupied = fleet.occupies
 	add_child(fleet)
 	add_child(rig)
 	rig.position = Vector3(20.0, 22.0, 55.0)
@@ -64,8 +66,8 @@ func _ready() -> void:
 	_start_ambient()
 
 
-# Contoh awal: dua bukit, jalur utama, satu percabangan (wesel), lokomotif di jalur utama,
-# dan dua gerbong yang diparkir di jalur cabang untuk dikopel.
+# Contoh awal: dua bukit, jalur utama, satu wesel dengan jalur cabang (radius standar), lokomotif di
+# jalur utama, dan dua gerbong yang diparkir di ujung jalur cabang untuk dikopel.
 func _build_demo() -> void:
 	terrain.brush(Terrain.Brush.RAISE, Vector3(62, 0, 52), 34.0, 9.0)
 	terrain.brush(Terrain.Brush.RAISE, Vector3(-65, 0, -55), 28.0, 6.0)
@@ -73,7 +75,7 @@ func _build_demo() -> void:
 		network.tap_build(p)
 	network.finish()
 	network.tap_build(Vector3(-35, 0, 8))
-	network.tap_build(Vector3(8, 0, 20))
+	network.tap_build(Vector3(40, 0, 2))
 	network.finish()
 	network.message = ""
 	if network.edges.size() >= 4:
@@ -88,6 +90,7 @@ func _process(delta: float) -> void:
 		var si := SPEED_LIMITS.find(sel.max_speed)
 		_btn_speed.text = "Batas: " + (SPEED_NAMES[si] if si >= 0 else SPEED_NAMES[3])
 		_btn_brake.text = "Rem: DARURAT" if sel.emergency else "Rem: %d%%" % int(sel.brake_cmd * 100.0)
+	_btn_wet.text = "Cuaca: " + ("hujan" if WheelRail.wet else "cerah")
 	_info.text = _describe(sel) if sel != null else "Belum ada lokomotif. Pakai mode Taruh kendaraan."
 	_flush_messages()
 	if _msg_time > 0.0:
@@ -112,7 +115,10 @@ func _describe(c: Consist) -> String:
 		line += " | RODA SELIP!"
 	if c.derail_time > 0.0:
 		line += " | TERGELINCIR"
-	return head + "\n" + line
+	var wheel := "Roda: L/V %.2f (batas Nadal %.2f) | beban roda dalam hilang %d%% | a tak seimbang %+.1f m/s2" % [c.hud["lv"], c.hud["limit"], int(c.hud["unload"] * 100.0), c.hud["a_u"]]
+	if c.hud["unload"] > 0.6 or c.hud["lv"] > 0.8 * c.hud["limit"]:
+		wheel += " | BAHAYA TERGELINCIR"
+	return head + "\n" + line + "\n" + wheel
 
 
 func _on_tapped(pos: Vector2) -> void:
@@ -150,7 +156,7 @@ func _flush_messages() -> void:
 	fleet.message = ""
 	if text != "":
 		_msg.text = text
-		_msg_time = 4.0
+		_msg_time = 6.0 if text.begins_with("TERGELINCIR") else 4.0
 
 
 func _say(text: String) -> void:
@@ -245,6 +251,11 @@ func _emergency() -> void:
 	sel.throttle = 0
 	_play_hiss()
 	_say("REM DARURAT! Tekan Rem untuk melepas.")
+
+
+func _toggle_wet() -> void:
+	WheelRail.wet = not WheelRail.wet
+	_say("Rel basah: adhesi roda turun, gesekan flens turun." if WheelRail.wet else "Rel kering.")
 
 
 func _cycle_speed() -> void:
@@ -374,11 +385,11 @@ func _refresh_ui() -> void:
 	else:
 		match current_tool:
 			Tool.BUILD:
-				_hint.text = "Ketuk tanah = titik rel. Ketuk ujung/badan rel lain = sambung atau cabang (wesel). Ketuk titik aktif = selesai"
+				_hint.text = "Ketuk tanah = titik rel. Ketuk ujung/badan rel lain = sambung atau cabang (wesel, radius min 90 m). Ketuk titik aktif = selesai"
 			Tool.TERRAIN:
 				_hint.text = "Ketuk tanah untuk membentuk kontur. Tanah di bawah rel tetap rata"
 			Tool.SWITCH:
-				_hint.text = "Ketuk wesel untuk mengalihkan lidah (garis kuning = jalur aktif)"
+				_hint.text = "Ketuk wesel untuk mengalihkan lidah (garis kuning = jalur aktif). Wesel terkunci kalau ada kereta di atasnya"
 			Tool.VEHICLE:
 				_hint.text = "Ketuk rel untuk menaruh kendaraan. + Gerbong menambah di belakang rangkaian terpilih"
 			Tool.COUPLER:
@@ -420,12 +431,13 @@ func _build_ui() -> void:
 	_btn_brake = _make_button(bar, "Rem", _cycle_brake)
 	_make_button(bar, "Rem darurat", _emergency)
 	_btn_speed = _make_button(bar, "Batas", _cycle_speed)
+	_btn_wet = _make_button(bar, "Cuaca", _toggle_wet)
 	_make_button(bar, "Balik arah", _reverse)
 	_make_button(bar, "Klakson", _honk)
 	_btn_cam = _make_button(bar, "Kamera", _toggle_cam)
 	_btn_bogie = _make_button(bar, "Bogie", _switch_bogie)
 
-	_info = _make_label(layer, -190, -100, 19, Color(0.6, 0.95, 1.0))
+	_info = _make_label(layer, -218, -100, 19, Color(0.6, 0.95, 1.0))
 	_msg = _make_label(layer, -100, -52, 24, Color(1.0, 0.9, 0.4))
 	_hint = _make_label(layer, -48, 0, 18, Color.WHITE)
 
