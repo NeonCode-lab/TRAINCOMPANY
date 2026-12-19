@@ -3,10 +3,10 @@ extends Node3D
 ## Satu kendaraan rel (lokomotif/gerbong): badan, dua bogie, empat gandar dengan roda detail
 ## (tapak, flens, pelat, naf, tanda putaran), dan kopel knuckle di kedua ujung. Posisinya diatur Consist.
 
-enum Kind { LOCO, BOXCAR, TANKER }
+enum Kind { LOCO, BOXCAR, TANKER, PASSENGER }
 
-const KIND_NAMES := ["Lokomotif", "Gerbong barang", "Gerbong tangki"]
-const MASSES := [90000.0, 62000.0, 78000.0]   # kg, termasuk muatan
+const KIND_NAMES := ["Lokomotif CC206", "Gerbong barang", "Gerbong tangki", "Kereta penumpang eksekutif"]
+const MASSES := [90000.0, 62000.0, 78000.0, 48000.0]   # kg, termasuk muatan
 const BODY_HALF := 7.5
 const COUPLER_TIP := 8.0
 const BOGIE_HALF := 5.0
@@ -65,8 +65,10 @@ func setup(k: int) -> void:
 			_build_loco()
 		Kind.BOXCAR:
 			_build_boxcar()
-		_:
+		Kind.TANKER:
 			_build_tanker()
+		Kind.PASSENGER:
+			_build_passenger()
 	_build_sills()
 	_flange_mat = _paint(Color(0.16, 0.14, 0.13), 0.6, 0.6)
 	_flange_mat.emission = Color(1.0, 0.1, 0.05)
@@ -226,23 +228,68 @@ func _process(delta: float) -> void:
 # ---------- Model ----------
 
 func _build_loco() -> void:
-	var paint := _paint(Color(0.55, 0.08, 0.08), 0.3, 0.4)
-	var yellow := _paint(Color(0.9, 0.75, 0.1), 0.2, 0.45)
-	var dark := _paint(Color(0.05, 0.07, 0.1), 0.6, 0.1)
-	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
+	# CC206-inspired GE CM20EMP exterior. The running gear remains connected to
+	# the existing four-axle simulation; this is a visual pass, not a physics rewrite.
+	var white := _paint(Color(0.82, 0.84, 0.83), 0.22, 0.42)
+	var red := _paint(Color(0.68, 0.035, 0.045), 0.18, 0.4)
+	var blue := _paint(Color(0.025, 0.16, 0.34), 0.24, 0.38)
+	var dark := _paint(Color(0.035, 0.045, 0.055), 0.35, 0.58)
+	var steel := _paint(Color(0.22, 0.24, 0.26), 0.72, 0.42)
+	var glass := _paint(Color(0.025, 0.075, 0.105), 0.42, 0.16)
+	var grille := _paint(Color(0.12, 0.14, 0.15), 0.48, 0.62)
+	var yellow := _paint(Color(0.96, 0.72, 0.08), 0.12, 0.42)
 	var lamp := StandardMaterial3D.new()
-	lamp.albedo_color = Color(1.0, 0.95, 0.7)
+	lamp.albedo_color = Color(1.0, 0.88, 0.62)
 	lamp.emission_enabled = true
-	lamp.emission = Color(1.0, 0.95, 0.7)
-	_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
-	_box(_body, Vector3(2.8, 2.2, 7.0), Vector3(0, 2.15, 4.0), paint)
-	_box(_body, Vector3(2.9, 3.4, 5.0), Vector3(0, 2.75, -2.0), paint)
-	_box(_body, Vector3(2.8, 2.2, 3.0), Vector3(0, 2.15, -6.0), paint)
-	_box(_body, Vector3(2.83, 0.3, 7.02), Vector3(0, 1.75, 4.0), yellow)
-	_box(_body, Vector3(2.95, 0.9, 2.2), Vector3(0, 3.6, -2.0), dark)
-	_box(_body, Vector3(2.4, 0.9, 0.06), Vector3(0, 3.6, 0.53), dark)
-	_box(_body, Vector3(0.45, 0.6, 0.45), Vector3(0, 3.5, 3.5), steel)
-	_box(_body, Vector3(0.5, 0.25, 0.06), Vector3(0, 2.4, 7.52), lamp)
+	lamp.emission = Color(1.0, 0.72, 0.36)
+	lamp.emission_energy_multiplier = 1.5
+	# Underframe and central long hood.
+	_box(_body, Vector3(2.65, 0.42, 14.7), Vector3(0, 1.28, 0), dark)
+	_box(_body, Vector3(2.55, 1.95, 7.25), Vector3(0, 2.62, 0), white)
+	_box(_body, Vector3(2.58, 0.34, 7.3), Vector3(0, 1.72, 0), red)
+	_box(_body, Vector3(2.59, 0.12, 7.32), Vector3(0, 1.95, 0), blue)
+	# Raised radiator / engine-room roof and exhaust stack.
+	_box(_body, Vector3(2.35, 0.18, 6.2), Vector3(0, 3.64, 0), steel)
+	_box(_body, Vector3(0.55, 0.24, 0.55), Vector3(0, 3.83, -0.3), dark)
+	for side in [-1.0, 1.0]:
+		# Recessed-looking radiator banks and ventilation louvers.
+		for i in 8:
+			var z := -2.55 + float(i) * 0.48
+			_box(_body, Vector3(0.035, 1.12, 0.055), Vector3(side * 1.295, 2.73, z), grille)
+		_box(_body, Vector3(0.045, 1.28, 2.55), Vector3(side * 1.31, 2.72, -2.0), dark)
+		for i in 10:
+			var z2 := -3.1 + float(i) * 0.24
+			_box(_body, Vector3(0.06, 0.055, 0.18), Vector3(side * 1.345, 2.72, z2), steel)
+	# Two end cabs with sloped-looking lower noses, windshields and side windows.
+	for end_sign in [-1.0, 1.0]:
+		var cab_z := end_sign * 5.05
+		_box(_body, Vector3(2.72, 2.05, 3.45), Vector3(0, 2.66, cab_z), white)
+		_box(_body, Vector3(2.76, 0.52, 3.48), Vector3(0, 1.98, cab_z), red)
+		_box(_body, Vector3(2.78, 0.12, 3.5), Vector3(0, 2.25, cab_z), blue)
+		# Front windshield and two side cab windows.
+		_box(_body, Vector3(1.82, 0.78, 0.045), Vector3(0, 3.17, end_sign * 6.79), glass)
+		_box(_body, Vector3(0.06, 0.82, 1.05), Vector3(-1.38, 3.15, cab_z - end_sign * 0.28), glass)
+		_box(_body, Vector3(0.06, 0.82, 1.05), Vector3(1.38, 3.15, cab_z - end_sign * 0.28), glass)
+		# Window frames / brow, pilot, steps and headlight cluster.
+		_box(_body, Vector3(1.96, 0.09, 0.09), Vector3(0, 3.61, end_sign * 6.82), dark)
+		_box(_body, Vector3(2.55, 0.24, 0.52), Vector3(0, 1.28, end_sign * 7.22), dark)
+		_box(_body, Vector3(2.42, 0.1, 0.18), Vector3(0, 1.43, end_sign * 7.34), yellow)
+		for sx in [-0.78, 0.78]:
+			var light := MeshInstance3D.new()
+			var sphere := SphereMesh.new()
+			sphere.radius = 0.105
+			sphere.height = 0.21
+			light.mesh = sphere
+			light.position = Vector3(sx, 2.55, end_sign * 6.84)
+			light.material_override = lamp
+			_body.add_child(light)
+		_box(_body, Vector3(0.12, 0.42, 0.18), Vector3(-1.38, 1.75, end_sign * 5.95), yellow)
+		_box(_body, Vector3(0.12, 0.42, 0.18), Vector3(1.38, 1.75, end_sign * 5.95), yellow)
+	# Side handrails and walkway edge: slim bars keep the mobile mesh count modest.
+	for side in [-1.0, 1.0]:
+		_box(_body, Vector3(0.045, 0.72, 6.6), Vector3(side * 1.42, 2.0, 0), yellow)
+		for i in 7:
+			_box(_body, Vector3(0.055, 0.58, 0.055), Vector3(side * 1.42, 2.0, -3.0 + float(i)), yellow)
 
 
 func _build_boxcar() -> void:
@@ -259,6 +306,44 @@ func _build_boxcar() -> void:
 			_box(_body, Vector3(0.05, 2.6, 0.14), Vector3(sx * 1.47, 2.5, z), steel)
 	for sx in [-1.0, 1.0]:
 		_box(_body, Vector3(0.06, 2.3, 3.0), Vector3(sx * 1.48, 2.45, 0), door)
+
+
+func _build_passenger() -> void:
+	# Stainless-steel executive coach inspired by KAI New Generation styling.
+	# Length follows the current 15 m vehicle envelope to preserve coupler spacing.
+	var stainless := _paint(Color(0.68, 0.72, 0.75), 0.78, 0.3)
+	var roof := _paint(Color(0.48, 0.52, 0.55), 0.58, 0.48)
+	var dark := _paint(Color(0.055, 0.075, 0.09), 0.32, 0.28)
+	var glass := _paint(Color(0.025, 0.09, 0.13), 0.38, 0.14)
+	var red := _paint(Color(0.68, 0.035, 0.045), 0.2, 0.38)
+	var blue := _paint(Color(0.025, 0.16, 0.34), 0.25, 0.35)
+	var under := _paint(Color(0.09, 0.105, 0.12), 0.52, 0.58)
+	_box(_body, Vector3(2.65, 0.42, 14.65), Vector3(0, 1.25, 0), under)
+	_box(_body, Vector3(2.92, 2.38, 14.65), Vector3(0, 2.82, 0), stainless)
+	_box(_body, Vector3(2.94, 0.12, 14.55), Vector3(0, 4.04, 0), roof)
+	# Continuous dark window band with individual window pillars.
+	for side in [-1.0, 1.0]:
+		_box(_body, Vector3(0.035, 0.82, 12.55), Vector3(side * 1.475, 3.28, 0), dark)
+		for i in 10:
+			var z := -5.65 + float(i) * 1.25
+			_box(_body, Vector3(0.045, 0.72, 1.08), Vector3(side * 1.5, 3.3, z), glass)
+			_box(_body, Vector3(0.06, 0.9, 0.075), Vector3(side * 1.51, 3.28, z + 0.58), stainless)
+		# KAI red-blue waistline and lower stainless skirt.
+		_box(_body, Vector3(0.055, 0.13, 14.2), Vector3(side * 1.49, 2.52, 0), red)
+		_box(_body, Vector3(0.058, 0.09, 14.2), Vector3(side * 1.5, 2.38, 0), blue)
+	# End doors, gangway bellows and roof HVAC modules.
+	for end_sign in [-1.0, 1.0]:
+		_box(_body, Vector3(0.92, 1.85, 0.06), Vector3(0, 2.88, end_sign * 7.34), roof)
+		_box(_body, Vector3(0.76, 1.55, 0.07), Vector3(0, 2.9, end_sign * 7.39), dark)
+		for x in [-0.42, -0.21, 0.0, 0.21, 0.42]:
+			_box(_body, Vector3(0.035, 1.72, 0.08), Vector3(x, 2.88, end_sign * 7.44), under)
+	for z in [-4.3, -1.45, 1.45, 4.3]:
+		_box(_body, Vector3(1.35, 0.22, 1.15), Vector3(0, 4.19, z), roof)
+		_box(_body, Vector3(1.08, 0.08, 0.88), Vector3(0, 4.33, z), under)
+	# Underfloor equipment cabinets and battery boxes.
+	for side in [-1.0, 1.0]:
+		for z in [-4.4, -1.8, 1.8, 4.4]:
+			_box(_body, Vector3(0.28, 0.62, 1.35), Vector3(side * 1.18, 1.55, z), under)
 
 
 func _build_tanker() -> void:

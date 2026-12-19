@@ -24,7 +24,8 @@ func _ready() -> void:
 	heights.fill(0.0)
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
+	mat.roughness = 0.96
+	mat.metallic = 0.0
 	_mesh_instance.material_override = mat
 	add_child(_mesh_instance)
 	rebuild_mesh()
@@ -138,9 +139,13 @@ func rebuild_mesh() -> void:
 	verts.resize(RES * RES)
 	normals.resize(RES * RES)
 	colors.resize(RES * RES)
-	var grass := Color(0.27, 0.36, 0.18)
-	var dry := Color(0.42, 0.40, 0.30)
-	var rock := Color(0.45, 0.43, 0.40)
+	# Palet medan berlapis: rumput, tanah terbuka, dan batu pada lereng curam.
+	# Variasi dibuat prosedural agar tidak menambah tekstur atau draw call.
+	var grass := Color(0.19, 0.31, 0.13)
+	var lush := Color(0.29, 0.40, 0.17)
+	var dry := Color(0.43, 0.37, 0.25)
+	var soil := Color(0.34, 0.25, 0.17)
+	var rock := Color(0.43, 0.42, 0.39)
 	for iz in RES:
 		for ix in RES:
 			var i := iz * RES + ix
@@ -152,10 +157,22 @@ func rebuild_mesh() -> void:
 			verts[i] = Vector3(ix * STEP - HALF, h, iz * STEP - HALF)
 			var n := Vector3(hl - hr, 2.0 * STEP, hd - hu).normalized()
 			normals[i] = n
-			var c := grass.lerp(dry, clampf(h / 10.0, 0.0, 1.0))
-			c = c.lerp(rock, clampf((1.0 - n.y) * 6.0, 0.0, 1.0))
-			var jitter := fposmod(sin(float(i) * 12.9898) * 43758.5453, 1.0) * 0.08 - 0.04
-			colors[i] = Color(c.r + jitter, c.g + jitter, c.b + jitter)
+			# Ketinggian memengaruhi vegetasi; lereng curam lebih banyak tanah/batu.
+			var elevation := clampf((h + 1.0) / 15.0, 0.0, 1.0)
+			var slope := clampf((1.0 - n.y) * 4.5, 0.0, 1.0)
+			var c := grass.lerp(lush, 0.5 + 0.5 * sin(float(ix) * 0.17 + float(iz) * 0.11))
+			c = c.lerp(dry, elevation * 0.7)
+			c = c.lerp(soil, slope * 0.42)
+			c = c.lerp(rock, clampf(slope * 0.85 + elevation * 0.12, 0.0, 0.82))
+			# Noise frekuensi rendah memberi patch warna alami tanpa pola kotak.
+			var broad := sin(float(ix) * 0.23 + sin(float(iz) * 0.13)) * cos(float(iz) * 0.19)
+			var fine := sin(float(ix) * 1.71 + float(iz) * 2.37)
+			var variation := broad * 0.025 + fine * 0.009
+			colors[i] = Color(
+				clampf(c.r + variation, 0.0, 1.0),
+				clampf(c.g + variation, 0.0, 1.0),
+				clampf(c.b + variation, 0.0, 1.0)
+			)
 	var idx := PackedInt32Array()
 	idx.resize((RES - 1) * (RES - 1) * 6)
 	var k := 0
