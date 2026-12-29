@@ -89,11 +89,11 @@ func _load_route(route_id: int) -> void:
 		var z := sin(angle) * rz
 		var y := 0.0
 		if route_id == 0:
-			y = 5.0 * sin(angle * 2.0) + 2.0 * cos(angle * 3.0)
+			y = 1.2 * sin(angle * 2.0) + 0.5 * cos(angle * 3.0)
 		elif route_id == 1:
-			y = 2.0 * sin(angle * 2.0) + 1.0 * cos(angle * 5.0)
+			y = 0.5 * sin(angle * 2.0) + 0.3 * cos(angle * 5.0)
 		else:
-			y = 8.0 * sin(angle * 2.0) + 4.0 * cos(angle * 3.0)
+			y = 1.8 * sin(angle * 2.0) + 0.8 * cos(angle * 3.0)
 		points.append(Vector3(x, y, z))
 	if points.is_empty():
 		return
