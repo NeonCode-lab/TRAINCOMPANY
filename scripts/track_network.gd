@@ -200,7 +200,8 @@ func _connect(a: TrackNode, b: TrackNode) -> bool:
 	if (a.edges.size() == 2 or b.edges.size() == 2) and radius < TURNOUT_MIN_RADIUS:
 		message = "Cabang wesel butuh radius minimal %d m (wesel standar), ini %d m. Ketuk titik tujuan yang lebih jauh dan searah." % [int(TURNOUT_MIN_RADIUS), int(radius)]
 		edge.free()
-		return false\n
+		return false
+
 	_register(a)
 	_register(b)
 	a.edges.append(edge)
