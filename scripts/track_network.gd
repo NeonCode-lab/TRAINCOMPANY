@@ -9,7 +9,7 @@ signal changed
 signal edge_split(old_edge: TrackEdge, first: TrackEdge, second: TrackEdge)
 
 const MIN_RADIUS := 20.0
-const MAX_GRADE := 0.06
+const MAX_GRADE := 0.04  # rel standar adhesi; tanjakan lebih curam kelak memakai rel gerigi
 const MIN_LENGTH := 6.0
 const SNAP_NODE := 6.0
 const SNAP_EDGE := 3.0
@@ -203,7 +203,7 @@ func _connect(a: TrackNode, b: TrackNode) -> bool:
 		edge.free()
 		return false
 	if grade > MAX_GRADE:
-		message = "Terlalu curam (%.1f%%, maksimum %d%%). Ratakan tanah dulu." % [grade * 100.0, int(MAX_GRADE * 100.0)]
+		message = "Tanjakan %.1f%% terlalu curam untuk rel standar (maksimum %.0f%%). Ubah kontur tanah atau tunggu sistem rel gerigi." % [grade * 100.0, MAX_GRADE * 100.0]
 		edge.free()
 		return false
 

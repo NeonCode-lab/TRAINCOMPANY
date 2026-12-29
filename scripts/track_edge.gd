@@ -62,20 +62,27 @@ func _conform_to_terrain(terrain_ref: Terrain) -> void:
 	var plan := curve
 	var plan_length := plan.get_baked_length()
 	var samples := PackedVector3Array()
-	var count := maxi(int(ceil(plan_length / 2.5)), 2)
+	# Sampling rapat mengurangi potongan profil tanah yang terlewat, terutama pada
+	# punggung bukit dan lembah yang berubah cepat.
+	var count := maxi(int(ceil(plan_length / 1.5)), 2)
 	for i in count + 1:
 		var u := plan_length * float(i) / float(count)
 		var p := plan.sample_baked(u)
-		p.y = lerpf(a.pos.y, b.pos.y, float(i) / float(count)) if i == 0 or i == count else terrain_ref.height_at(p.x, p.z)
+		# Node ujung tetap terkunci agar sambungan ke ruas berikutnya tidak menggantung.
+		p.y = a.pos.y if i == 0 else (b.pos.y if i == count else terrain_ref.height_at(p.x, p.z))
 		samples.append(p)
 	curve = Curve3D.new()
-	curve.bake_interval = 0.35
+	curve.bake_interval = 0.25
 	for i in samples.size():
-		var prev: Vector3 = samples[maxi(i - 1, 0)]
-		var next: Vector3 = samples[mini(i + 1, samples.size() - 1)]
-		var tangent := (next - prev) / 2.0
-		var handle := minf(tangent.length() / 3.0, 1.0)
-		var offset := tangent.normalized() * handle if tangent.length() > 0.001 else Vector3.ZERO
+		var tangent: Vector3
+		if i == 0:
+			tangent = samples[1] - samples[0]
+		elif i == samples.size() - 1:
+			tangent = samples[i] - samples[i - 1]
+		else:
+			tangent = (samples[i + 1] - samples[i - 1]) * 0.5
+		# Handle Catmull-Rom: satu pertiga jarak antar sampel, termasuk komponen vertikal.
+		var offset := tangent / 3.0
 		curve.add_point(samples[i], -offset, offset)
 
 
