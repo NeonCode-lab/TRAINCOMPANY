@@ -37,7 +37,7 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictiona
 	# berubah dari kiri ke kanan. Cant mengikuti arah tikungan, bukan sekadar besar radius.
 	var turn_sign := signf(kappa)
 	var k := absf(kappa)
-	var cant := minf(18.88 * k, 0.15)
+	var cant := minf(1.46 * k, 0.15)
 	var a_u := turn_sign * (v * v * k - G * cant / 1.5)
 	var q_axle := mass * G / 4.0
 	var f_axle := mass * a_u / 4.0
