@@ -219,7 +219,7 @@ func rebuild_meshes() -> void:
 		var center := point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.1
 		sleepers.append(Transform3D(long_sleeper, center))
 		for side in [-1.0, 1.0]:
-			var rail_pos := center + bs.x * side * RC + bs.y * 0.115
+			var rail_pos: Vector3 = center + bs.x * side * RC + bs.y * 0.115
 			baseplates.append(Transform3D(bs, rail_pos))
 			clips.append(Transform3D(bs, rail_pos + bs.x * 0.065 + bs.y * 0.055))
 			clips.append(Transform3D(bs, rail_pos - bs.x * 0.065 + bs.y * 0.055))
