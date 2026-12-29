@@ -21,7 +21,7 @@ func _run() -> void:
 	start.pos = Vector3(0.0, terrain.height_at(0.0, -80.0), -80.0)
 	finish.pos = Vector3(0.0, terrain.height_at(0.0, 80.0), 80.0)
 	var edge := TrackEdge.new()
-	edge.setup(start, finish, Vector3.FORWARD, Vector3.BACK, terrain)
+	edge.setup(start, finish, Vector3.BACK, Vector3.FORWARD, terrain)
 
 	var max_error := 0.0
 	var has_uphill_tangent := false
