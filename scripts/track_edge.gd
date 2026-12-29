@@ -177,11 +177,17 @@ func rebuild_meshes() -> void:
 	var heads: Array[Transform3D] = []
 	var webs: Array[Transform3D] = []
 	var feet: Array[Transform3D] = []
-	var n := int(length / RAIL_STEP)
+	# Gunakan ceil agar sisa panjang di ujung ruas tidak dibuang.
+	# Setiap potongan dipusatkan pada interval aktual dan sedikit overlap supaya tidak muncul celah.
+	var n := int(ceil(length / RAIL_STEP))
 	for i in n:
-		var s := (i + 0.5) * RAIL_STEP
+		var seg_start := float(i) * RAIL_STEP
+		var seg_len := minf(RAIL_STEP, length - seg_start)
+		if seg_len <= 0.001:
+			continue
+		var s := seg_start + seg_len * 0.5
 		var bs := surface_basis(s)
-		var sc := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.04)
+		var sc := Basis(bs.x, bs.y, bs.z * seg_len * 1.12)
 		var p := point_at(s)
 		for k in 2:
 			var side := -1 if k == 0 else 1
@@ -294,12 +300,16 @@ func _rail_piece(heads: Array[Transform3D], webs: Array[Transform3D], feet: Arra
 func _update_blades() -> void:
 	if _blade_mm.is_empty():
 		return
-	var m := int(blade_len / RAIL_STEP)
+	var m := int(ceil(blade_len / RAIL_STEP))
 	for j in m:
-		var t := (j + 0.5) * RAIL_STEP
+		var seg_start := float(j) * RAIL_STEP
+		var seg_len := minf(RAIL_STEP, blade_len - seg_start)
+		if seg_len <= 0.001:
+			continue
+		var t := seg_start + seg_len * 0.5
 		var s := t if blade_end == 0 else length - t
 		var bs := surface_basis(s)
-		var sc := Basis(bs.x, bs.y, bs.z * RAIL_STEP * 1.04)
+		var sc := Basis(bs.x, bs.y, bs.z * seg_len * 1.12)
 		var gap := -float(blade_side) * BLADE_GAP * _blade_open * (1.0 - t / blade_len)
 		var base := point_at(s) + bs.x * (float(blade_side) * RC + gap)
 		_blade_mm[0].multimesh.set_instance_transform(j, Transform3D(sc, base + bs.y * 0.345))
