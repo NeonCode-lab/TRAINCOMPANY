@@ -39,7 +39,7 @@ var _parts: Array[Node3D] = []
 var _blade_mm: Array[MultiMeshInstance3D] = []
 
 
-func setup(na: TrackNode, nb: TrackNode, oa: Vector3, ob: Vector3) -> void:
+func setup(na: TrackNode, nb: TrackNode, oa: Vector3, ob: Vector3, terrain_ref: Terrain = null) -> void:
 	a = na
 	b = nb
 	out_a = oa
@@ -50,8 +50,29 @@ func setup(na: TrackNode, nb: TrackNode, oa: Vector3, ob: Vector3) -> void:
 	curve.bake_interval = 0.5
 	curve.add_point(na.pos, Vector3.ZERO, Vector3(oa.x * h, dy / 3.0, oa.z * h))
 	curve.add_point(nb.pos, Vector3(ob.x * h, -dy / 3.0, ob.z * h), Vector3.ZERO)
+	if terrain_ref != null:
+		_conform_to_terrain(terrain_ref)
 	length = curve.get_baked_length()
 	rebuild_meshes()
+
+
+## Sample the terrain profile along the horizontal Bezier so rails climb and descend with the ground.
+## The endpoints remain anchored to their track nodes; Curve3D smooths the intermediate samples.
+func _conform_to_terrain(terrain_ref: Terrain) -> void:
+	var plan := curve
+	var plan_length := plan.get_baked_length()
+	var samples := PackedVector3Array()
+	var count := maxi(int(ceil(plan_length / 2.5)), 2)
+	for i in count + 1:
+		var u := plan_length * float(i) / float(count)
+		var p := plan.sample_baked(u)
+		p.y = lerpf(a.pos.y, b.pos.y, float(i) / float(count)) if i == 0 or i == count else terrain_ref.height_at(p.x, p.z)
+		samples.append(p)
+	curve = Curve3D.new()
+	curve.bake_interval = 0.35
+	for p in samples:
+		curve.add_point(p)
+
 
 
 func other(n: TrackNode) -> TrackNode:
@@ -77,8 +98,16 @@ func closest_offset(p: Vector3) -> float:
 
 
 func grade() -> float:
-	var horiz := Vector2(b.pos.x - a.pos.x, b.pos.z - a.pos.z).length()
-	return absf(b.pos.y - a.pos.y) / maxf(horiz, 0.001)
+	# Return the steepest local grade, not just the average between endpoints.
+	var worst := 0.0
+	var s := 0.0
+	while s < length:
+		var p0 := point_at(s)
+		var p1 := point_at(minf(s + 2.0, length))
+		var horizontal := Vector2(p1.x - p0.x, p1.z - p0.z).length()
+		worst = maxf(worst, absf(p1.y - p0.y) / maxf(horizontal, 0.001))
+		s += 2.0
+	return worst
 
 
 ## Kelengkungan bertanda di jarak s (1/m): positif = belok kiri (searah a ke b).
@@ -94,7 +123,7 @@ func curvature_at(s: float) -> float:
 
 ## Tinggi cant (m): h = 11,8 * V^2 / R dengan kecepatan rancangan 40 km/j, maksimum 150 mm.
 func cant_at(s: float) -> float:
-	return minf(18.88 * absf(curvature_at(s)), 0.15)
+	return minf(1.46 * absf(curvature_at(s)), 0.15)
 
 
 ## Orientasi permukaan jalur (z = arah gerak, x = kiri, y = atas) termasuk kemiringan cant.
