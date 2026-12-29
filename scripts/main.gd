@@ -573,21 +573,36 @@ func _make_button(parent: Control, label: String, callback: Callable) -> Button:
 func _setup_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -30, 0)
-	sun.light_energy = 1.2
-	sun.shadow_enabled = false
-	sun.directional_shadow_max_distance = 80.0
+	sun.light_energy = 1.35
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_split_1 = 0.18
+	sun.shadow_bias = 0.04
+	sun.shadow_normal_bias = 1.5
 	add_child(sun)
 
 	var sky := Sky.new()
-	sky.sky_material = ProceduralSkyMaterial.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.16, 0.31, 0.48)
+	sky_mat.sky_horizon_color = Color(0.62, 0.72, 0.78)
+	sky_mat.ground_bottom_color = Color(0.12, 0.16, 0.12)
+	sky_mat.ground_horizon_color = Color(0.48, 0.53, 0.48)
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.18
+	sky.sky_material = sky_mat
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.ambient_light_energy = 0.8
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 6.0
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.7, 0.78, 0.88)
-	env.fog_density = 0.0012
+	env.fog_light_color = Color(0.66, 0.75, 0.82)
+	env.fog_density = 0.0008
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
