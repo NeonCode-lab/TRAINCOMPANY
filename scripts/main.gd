@@ -649,9 +649,9 @@ func _apply_train_design() -> void:
 		{"power": 4.0e6, "effort": 5.0e5, "mass": 86000.0}
 	]
 	var engine: Dictionary = engine_specs[_designer_engine.selected]
-	var suspension := [1.35, 1.2, 1.05][_designer_bogie.selected]
-	var adhesion := [1.0, 1.12, 0.92][_designer_wheel.selected]
-	var braking := [0.85, 1.0, 1.2][_designer_brake.selected]
+	var suspension: float = [1.35, 1.2, 1.05][_designer_bogie.selected]
+	var adhesion: float = [1.0, 1.12, 0.92][_designer_wheel.selected]
+	var braking: float = [0.85, 1.0, 1.2][_designer_brake.selected]
 	for vehicle in consist.vehicles:
 		vehicle.bogie_suspension_factor = suspension
 		vehicle.wheel_adhesion_factor = adhesion
