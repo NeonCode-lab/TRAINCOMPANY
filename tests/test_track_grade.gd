@@ -11,7 +11,7 @@ func _run() -> void:
 	# Profil bukit/lembah dengan kemiringan yang sengaja melampaui 4%.
 	for iz in Terrain.RES:
 		var z := float(iz) * Terrain.STEP - Terrain.HALF
-		var height := 0.08 * z + 2.0 * sin(z / 60.0)
+		var height := 0.02 * z + 4.0 * sin(z / 35.0)
 		for ix in Terrain.RES:
 			terrain.heights[iz * Terrain.RES + ix] = height
 	terrain._dirty = false
