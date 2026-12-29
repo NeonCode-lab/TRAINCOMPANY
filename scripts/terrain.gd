@@ -5,7 +5,7 @@ extends Node3D
 enum Brush { RAISE, LOWER, FLATTEN, SMOOTH }
 
 const SIZE := 600.0
-const RES := 121
+const RES := 201
 const STEP := SIZE / (RES - 1)
 const HALF := SIZE / 2.0
 const MIN_H := -8.0
@@ -22,9 +22,51 @@ var _dirty := true
 func _ready() -> void:
 	heights.resize(RES * RES)
 	heights.fill(0.0)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 1.0
+	var mat := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+
+uniform float texture_scale = 0.22;
+varying vec3 world_pos;
+varying vec3 world_normal;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+               mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0)), f.x), f.y);
+}
+
+void vertex() {
+    world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+    world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+}
+
+void fragment() {
+    float n1 = noise2(world_pos.xz * texture_scale);
+    float n2 = noise2(world_pos.xz * texture_scale * 3.7);
+    float variation = (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.07;
+    vec3 grass = vec3(0.105, 0.19, 0.075);
+    vec3 dry_grass = vec3(0.28, 0.25, 0.14);
+    vec3 soil = vec3(0.24, 0.20, 0.14);
+    float height_mix = clamp(world_pos.y / 24.0, 0.0, 1.0);
+    vec3 base = mix(grass, dry_grass, height_mix);
+    float slope = 1.0 - clamp(world_normal.y, 0.0, 1.0);
+    base = mix(base, soil, smoothstep(0.12, 0.48, slope) * 0.75);
+    ALBEDO = max(base + vec3(variation), vec3(0.015));
+    ROUGHNESS = 0.96;
+}
+"""
+	mat.shader = shader
 	_mesh_instance.material_override = mat
 	add_child(_mesh_instance)
 	rebuild_mesh()
