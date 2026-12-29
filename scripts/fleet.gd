@@ -35,6 +35,16 @@ func _ready() -> void:
 	add_child(_beacon)
 
 
+## Bersihkan semua rangkaian sebelum memuat skenario/rute baru.
+func clear_all() -> void:
+	for c in consists:
+		c.queue_free()
+	consists.clear()
+	selected = null
+	_beacon.visible = false
+	selection_changed.emit()
+
+
 func _process(delta: float) -> void:
 	for c in consists.duplicate():
 		c.tick(delta, _travel_limit(c))
