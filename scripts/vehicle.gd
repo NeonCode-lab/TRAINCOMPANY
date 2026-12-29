@@ -60,6 +60,16 @@ var _knuckles: Array[Node3D] = []
 var _knuckle_angle := [0.0, 0.0]
 var _derail_blend := 0.0
 var _hoses: Array = []              # per ujung: [segmen1, segmen2]
+var _coil_springs: Array[MeshInstance3D] = []
+var _air_springs: Array[MeshInstance3D] = []
+var _leaf_springs: Array[MeshInstance3D] = []
+var _wheel_treads: Array[MeshInstance3D] = []
+var _brake_discs: Array[MeshInstance3D] = []
+var _brake_calipers: Array[MeshInstance3D] = []
+var _brake_shoes: Array[MeshInstance3D] = []
+var _design_suspension := 1
+var _design_wheel := 0
+var _design_brake := 1
 
 
 func setup(k: int) -> void:
@@ -304,10 +314,27 @@ func _build_frame() -> void:
 	bogies.append(frame)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
 	var spring := _paint(Color(0.55, 0.45, 0.1), 0.5, 0.4)
+	var air := _paint(Color(0.08, 0.09, 0.1), 0.1, 0.85)
 	for sx in [-1.0, 1.0]:
 		_box(frame, Vector3(0.16, 0.24, 3.2), Vector3(sx * 1.05, 0.98, 0), steel)
 		for sz in [-1.2, 1.2]:
-			_cyl_y(frame, 0.09, 0.16, Vector3(sx * 1.05, 1.17, sz), spring)
+			var coil := _cyl_mesh(0.09, 0.3, spring)
+			coil.position = Vector3(sx * 1.05, 1.18, sz)
+			frame.add_child(coil)
+			_coil_springs.append(coil)
+			var air_bag := _cyl_mesh(0.19, 0.32, air)
+			air_bag.position = Vector3(sx * 1.05, 1.18, sz)
+			frame.add_child(air_bag)
+			_air_springs.append(air_bag)
+			for layer in 3:
+				var leaf := MeshInstance3D.new()
+				var leaf_mesh := BoxMesh.new()
+				leaf_mesh.size = Vector3(0.12, 0.055, 2.35 - float(layer) * 0.25)
+				leaf.mesh = leaf_mesh
+				leaf.material_override = steel
+				leaf.position = Vector3(sx * 1.05, 1.12 + float(layer) * 0.07, 0)
+				frame.add_child(leaf)
+				_leaf_springs.append(leaf)
 	_box(frame, Vector3(2.3, 0.2, 0.5), Vector3(0, 0.98, 0), steel)
 
 
@@ -324,21 +351,72 @@ func _build_axle(_k: int) -> void:
 	var rust := _paint(Color(0.32, 0.2, 0.14), 0.5, 0.65)
 	var white := _paint(Color(0.95, 0.95, 0.9), 0.0, 0.6)
 	var orange := _paint(Color(1.0, 0.5, 0.1), 0.0, 0.6)
+	var tread := _paint(Color(0.5, 0.51, 0.55), 0.9, 0.3)
 	_cyl_x(spin, 0.09, 1.9, Vector3.ZERO, dark)
 	for sx in [-1.0, 1.0]:
 		var x: float = sx * WC
-		_cyl_x(spin, WHEEL_RADIUS, 0.135, Vector3(x, 0, 0), steel)
+		var wheel := _cyl_mesh(WHEEL_RADIUS, 0.135, tread)
+		wheel.position = Vector3(x, 0, 0)
+		wheel.rotation_degrees = Vector3(0, 0, 90)
+		spin.add_child(wheel)
+		_wheel_treads.append(wheel)
 		_cyl_x(spin, WHEEL_RADIUS + 0.04, 0.03, Vector3(sx * (WC - 0.0525), 0, 0), _flange_mat)
 		_cyl_x(spin, 0.36, 0.17, Vector3(x, 0, 0), rust)
 		_cyl_x(spin, 0.13, 0.22, Vector3(x + sx * 0.01, 0, 0), steel)
 		_box(spin, Vector3(0.012, 0.2, 0.05), Vector3(x + sx * 0.092, 0.24, 0), white if sx > 0.0 else orange)
 		_box(axle, Vector3(0.26, 0.28, 0.3), Vector3(sx * 1.02, WHEEL_CENTER_Y, 0), dark)
 		_box(axle, Vector3(0.14, 0.18, 0.07), Vector3(x, WHEEL_CENTER_Y - 0.04, 0.5), dark)
+		var disc := _cyl_mesh(0.27, 0.055, steel)
+		disc.position = Vector3(sx * 0.53, 0, 0)
+		disc.rotation_degrees = Vector3(0, 0, 90)
+		spin.add_child(disc)
+		_brake_discs.append(disc)
+		var caliper := MeshInstance3D.new()
+		var caliper_mesh := BoxMesh.new()
+		caliper_mesh.size = Vector3(0.16, 0.36, 0.3)
+		caliper.mesh = caliper_mesh
+		caliper.material_override = _paint(Color(0.65, 0.12, 0.08), 0.35, 0.55)
+		caliper.position = Vector3(sx * 0.53, WHEEL_CENTER_Y, 0.25)
+		axle.add_child(caliper)
+		_brake_calipers.append(caliper)
+		var shoe := MeshInstance3D.new()
+		var shoe_mesh := BoxMesh.new()
+		shoe_mesh.size = Vector3(0.18, 0.16, 0.32)
+		shoe.mesh = shoe_mesh
+		shoe.material_override = dark
+		shoe.position = Vector3(sx * 0.53, WHEEL_CENTER_Y - 0.28, 0.18)
+		axle.add_child(shoe)
+		_brake_shoes.append(shoe)
 	var clack := AudioStreamPlayer3D.new()
 	clack.unit_size = 10.0
 	clack.max_distance = 200.0
 	axle.add_child(clack)
 	_clack_players.append(clack)
+
+
+## Mengganti komponen visual bogie, tapak roda, dan perangkat rem tanpa membuat ulang kendaraan.
+func apply_component_design(suspension_type: int, wheel_type: int, brake_type: int) -> void:
+	_design_suspension = clampi(suspension_type, 0, 2)
+	_design_wheel = clampi(wheel_type, 0, 2)
+	_design_brake = clampi(brake_type, 0, 2)
+	for part in _coil_springs:
+		part.visible = _design_suspension != 2
+	for part in _air_springs:
+		part.visible = _design_suspension == 2
+	for part in _leaf_springs:
+		part.visible = _design_suspension == 0
+	var tread_colors := [Color(0.5, 0.51, 0.55), Color(0.32, 0.36, 0.4), Color(0.42, 0.48, 0.5)]
+	for part in _wheel_treads:
+		var material := part.material_override as StandardMaterial3D
+		if material != null:
+			material.albedo_color = tread_colors[_design_wheel]
+			material.roughness = [0.3, 0.42, 0.24][_design_wheel]
+	for part in _brake_discs:
+		part.visible = _design_brake != 0
+	for part in _brake_calipers:
+		part.visible = _design_brake != 0
+	for part in _brake_shoes:
+		part.visible = _design_brake == 0
 
 
 func _build_coupler(e: int) -> void:
