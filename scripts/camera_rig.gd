@@ -30,6 +30,7 @@ func _ready() -> void:
 	camera.near = 0.05
 	camera.far = 3000.0
 	add_child(camera)
+	camera.make_current()
 	position = Vector3(12.0, 8.0, 22.0)
 	_apply_free()
 
