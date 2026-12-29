@@ -4,8 +4,8 @@ extends Node3D
 
 enum Brush { RAISE, LOWER, FLATTEN, SMOOTH }
 
-const SIZE := 200.0
-const RES := 101
+const SIZE := 600.0
+const RES := 121
 const STEP := SIZE / (RES - 1)
 const HALF := SIZE / 2.0
 const MIN_H := -8.0
@@ -28,6 +28,11 @@ func _ready() -> void:
 	_mesh_instance.material_override = mat
 	add_child(_mesh_instance)
 	rebuild_mesh()
+
+
+func reset_heightmap() -> void:
+	heights.fill(0.0)
+	_dirty = true
 
 
 func _process(_delta: float) -> void:
