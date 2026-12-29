@@ -39,6 +39,11 @@ var _btn_speed: Button
 var _btn_wet: Button
 var _btn_cam: Button
 var _btn_bogie: Button
+var _designer_popup: PopupPanel
+var _designer_engine: OptionButton
+var _designer_bogie: OptionButton
+var _designer_wheel: OptionButton
+var _designer_brake: OptionButton
 var _hint: Label
 var _msg: Label
 var _info: Label
@@ -539,10 +544,12 @@ func _build_ui() -> void:
 	_make_button(bar, "Klakson", _honk)
 	_btn_cam = _make_button(bar, "Kamera", _toggle_cam)
 	_btn_bogie = _make_button(bar, "Bogie", _switch_bogie)
+	_make_button(bar, "Rancang kereta", _open_train_designer)
 
 	_info = _make_label(layer, -218, -100, 19, Color(0.6, 0.95, 1.0))
 	_msg = _make_label(layer, -100, -52, 24, Color(1.0, 0.9, 0.4))
 	_hint = _make_label(layer, -48, 0, 18, Color.WHITE)
+	_build_train_designer(layer)
 
 
 func _make_label(parent: Node, top: int, bottom: int, font_size: int, color: Color) -> Label:
