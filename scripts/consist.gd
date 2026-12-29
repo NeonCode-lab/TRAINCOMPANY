@@ -31,7 +31,7 @@ var serial := 0
 var derail_time := 0.0
 var break_at := -1
 var events: Array[String] = []
-var hud := {"tractive": 0.0, "coupler": 0.0, "grade": 0.0, "radius": 0.0, "lat": 0.0, "slip": false, "lv": 0.0, "limit": 1.2, "unload": 0.0, "a_u": 0.0}
+var hud := {"tractive": 0.0, "coupler": 0.0, "grade": 0.0, "radius": 0.0, "lat": 0.0, "slip": false, "lv": 0.0, "limit": 1.2, "unload": 0.0, "a_u": 0.0, "risk_radius": 0.0, "risk_vehicle": "rangkaian"}
 
 var speed: float:
 	get:
@@ -351,44 +351,62 @@ func _resist(i: int, v: float) -> float:
 # Tergelincir dihitung dari interaksi roda-rel (WheelRail): pemanjatan flens (L/V > batas Nadal)
 # atau roda terangkat/terguling (beban roda dalam hilang). Penyebab dijelaskan ke pemain.
 func _check_derail(delta: float) -> void:
+	var worst_score := -1.0
 	var worst_lv := 0.0
-	var worst_ratio := 0.0
+	var worst_limit := WheelRail.nadal_limit(WheelRail.flange_friction())
 	var worst_unload := 0.0
 	var worst_au := 0.0
-	var limit := WheelRail.nadal_limit(WheelRail.flange_friction())
+	var worst_radius := 0.0
+	var worst_vehicle := "rangkaian"
 	for veh in vehicles:
 		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv, veh.bogie_suspension_factor, veh.wheel_adhesion_factor)
 		veh.lv = ev["lv"]
 		veh.unload = ev["unload"]
-		limit = ev["limit"]
-		var stress := clampf(float(ev["lv"]) / float(ev["limit"]), 0.0, 1.0)
-		veh.set_flange_stress(stress if veh.vel > 1.0 else 0.0)
-		if stress > worst_ratio:
-			worst_ratio = stress
-			worst_lv = ev["lv"]
-		worst_unload = maxf(worst_unload, ev["unload"])
-		if absf(float(ev["a_u"])) > absf(worst_au):
-			worst_au = ev["a_u"]
+		var limit := float(ev["limit"])
+		var stress := float(ev["lv"]) / maxf(limit, 0.001)
+		var score := maxf(stress, float(ev["unload"]))
+		if score > worst_score:
+			worst_score = score
+			worst_lv = float(ev["lv"])
+			worst_limit = limit
+			worst_unload = float(ev["unload"])
+			worst_au = float(ev["a_u"])
+			worst_radius = 1.0 / maxf(absf(veh.curv), 0.0001)
+			worst_vehicle = Vehicle.KIND_NAMES[veh.kind]
+		veh.set_flange_stress(clampf(stress, 0.0, 1.0) if veh.vel > 1.0 else 0.0)
 		if derail_time > 0.0 or veh.vel < 3.0:
 			veh.climb_t = 0.0
 			veh.lift_t = 0.0
 			continue
-		veh.climb_t = veh.climb_t + delta if ev["lv"] > ev["limit"] else maxf(veh.climb_t - delta, 0.0)
-		veh.lift_t = veh.lift_t + delta if ev["unload"] > 0.98 else maxf(veh.lift_t - delta, 0.0)
+		veh.climb_t = veh.climb_t + delta if float(ev["lv"]) > limit else maxf(veh.climb_t - delta, 0.0)
+		veh.lift_t = veh.lift_t + delta if float(ev["unload"]) > 0.98 else maxf(veh.lift_t - delta, 0.0)
 		var radius := 1.0 / maxf(absf(veh.curv), 0.0001)
 		if veh.climb_t > CLIMB_TIME:
+			hud["lv"] = float(ev["lv"])
+			hud["limit"] = limit
+			hud["unload"] = float(ev["unload"])
+			hud["a_u"] = float(ev["a_u"])
+			hud["risk_radius"] = radius
+			hud["risk_vehicle"] = Vehicle.KIND_NAMES[veh.kind]
 			veh.derail_mode = 2
-			_derail("%s: flens memanjat rel di tikungan R=%d m pada %d km/j. L/V = %.2f melebihi batas Nadal %.2f (percepatan samping tak seimbang %.1f m/s2)." % [Vehicle.KIND_NAMES[veh.kind], int(radius), int(veh.vel * 3.6), ev["lv"], ev["limit"], ev["a_u"]])
+			_derail("%s: flens memanjat rel di tikungan R=%d m pada %d km/j. L/V = %.2f melebihi batas Nadal %.2f (percepatan samping tak seimbang %.1f m/s2)." % [Vehicle.KIND_NAMES[veh.kind], int(radius), int(veh.vel * 3.6), ev["lv"], limit, ev["a_u"]])
 			return
 		if veh.lift_t > LIFT_TIME:
+			hud["lv"] = float(ev["lv"])
+			hud["limit"] = limit
+			hud["unload"] = float(ev["unload"])
+			hud["a_u"] = float(ev["a_u"])
+			hud["risk_radius"] = radius
+			hud["risk_vehicle"] = Vehicle.KIND_NAMES[veh.kind]
 			veh.derail_mode = 1
 			_derail("%s terguling di tikungan R=%d m pada %d km/j. Beban roda dalam hilang (percepatan samping tak seimbang %.1f m/s2, pusat massa tinggi)." % [Vehicle.KIND_NAMES[veh.kind], int(radius), int(veh.vel * 3.6), ev["a_u"]])
 			return
 	hud["lv"] = worst_lv
-	hud["limit"] = limit
+	hud["limit"] = worst_limit
 	hud["unload"] = worst_unload
 	hud["a_u"] = worst_au
-
+	hud["risk_radius"] = worst_radius
+	hud["risk_vehicle"] = worst_vehicle
 
 func _derail(reason: String) -> void:
 	derail_time = 6.0

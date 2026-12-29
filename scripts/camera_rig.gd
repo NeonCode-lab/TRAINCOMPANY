@@ -7,7 +7,7 @@ signal tapped(screen_position: Vector2)
 
 enum Mode { FREE, BOGIE }
 
-const BOGIE_CENTER := Vector3(0.0, 0.7, 0.0)
+const BOGIE_CENTER := Vector3(0.0, 1.25, 0.0)
 
 var mode := Mode.FREE
 var camera := Camera3D.new()
@@ -16,8 +16,8 @@ var target: Node3D
 var yaw := 0.5
 var pitch := -0.31
 var orbit_yaw := 0.9
-var orbit_pitch := 0.1
-var orbit_dist := 4.5
+var orbit_pitch := -0.35
+var orbit_dist := 7.0
 
 var _touches := {}
 var _tap_start := Vector2.ZERO
@@ -51,7 +51,7 @@ func _process(_delta: float) -> void:
 		return
 	var rot := Basis.from_euler(Vector3(orbit_pitch, orbit_yaw, 0.0))
 	var offset := rot * Vector3(0.0, 0.0, orbit_dist)
-	offset.y = maxf(offset.y, 0.12 - BOGIE_CENTER.y)  # jangan tembus tanah
+	offset.y = maxf(offset.y, 0.55 - BOGIE_CENTER.y)  # jangan tembus tanah
 	var local_pos := BOGIE_CENTER + offset
 	var look := Basis.looking_at(BOGIE_CENTER - local_pos, Vector3.UP)
 	camera.global_transform = target.global_transform * Transform3D(look, local_pos)
@@ -92,7 +92,7 @@ func _one_finger(rel: Vector2) -> void:
 		_apply_free()
 	else:
 		orbit_yaw -= rel.x * 0.006
-		orbit_pitch = clampf(orbit_pitch - rel.y * 0.006, -1.35, 0.25)
+		orbit_pitch = clampf(orbit_pitch - rel.y * 0.006, -1.2, 0.1)
 
 
 func _two_fingers(before: Dictionary) -> void:
@@ -111,4 +111,4 @@ func _two_fingers(before: Dictionary) -> void:
 		position += (-bs.x * pan.x + bs.y * pan.y - bs.z * zoom * 2.0) * k
 		position.y = maxf(position.y, 0.5)
 	else:
-		orbit_dist = clampf(orbit_dist - zoom * 0.01, 1.5, 9.0)
+		orbit_dist = clampf(orbit_dist - zoom * 0.01, 3.5, 12.0)

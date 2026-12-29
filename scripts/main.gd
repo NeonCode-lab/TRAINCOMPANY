@@ -212,7 +212,8 @@ func _describe(c: Consist) -> String:
 		line += " | RODA SELIP!"
 	if c.derail_time > 0.0:
 		line += " | TERGELINCIR"
-	var wheel := "Roda: L/V %.2f (batas Nadal %.2f) | beban roda dalam hilang %d%% | a tak seimbang %+.1f m/s2" % [c.hud["lv"], c.hud["limit"], int(c.hud["unload"] * 100.0), c.hud["a_u"]]
+	var risk_radius := "—" if float(c.hud.get("risk_radius", 0.0)) <= 0.0 else "%d m" % int(c.hud["risk_radius"])
+	var wheel := "Risiko %s · R%s: L/V %.2f (Nadal %.2f) | unloading %d%% | a tak seimbang %+.1f m/s2" % [c.hud.get("risk_vehicle", "rangkaian"), risk_radius, c.hud["lv"], c.hud["limit"], int(c.hud["unload"] * 100.0), c.hud["a_u"]]
 	if c.hud["unload"] > 0.6 or c.hud["lv"] > 0.8 * c.hud["limit"]:
 		wheel += " | BAHAYA TERGELINCIR"
 	return head + "\n" + line + "\n" + wheel
@@ -592,7 +593,7 @@ func _open_train_designer() -> void:
 	fleet.selected.brake_cmd = 1.0
 	fleet.selected.emergency = false
 	_train_designer.open_for(fleet.selected)
-	_train_designer.update_composition(fleet.selected.vehicles.size())
+	_train_designer.update_composition(fleet.selected.vehicles)
 
 
 func _close_train_designer() -> void:

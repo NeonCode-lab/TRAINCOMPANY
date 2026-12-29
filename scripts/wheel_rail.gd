@@ -55,11 +55,13 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_
 	var contact_capacity := adhesion(wheel_adhesion_factor) * q_axle
 	var flange_force := maxf(absf(f_axle) - contact_capacity, 0.0)
 	var y := signf(a_u) * flange_force
-	var lv_out := maxf(y * turn_sign, 0.0) / maxf(q_out, 1.0)
-	var lv_in := maxf(-y * turn_sign, 0.0) / maxf(q_in, 1.0)
+	# q_out adalah beban pada sisi yang menerima gaya lateral (sisi tertekan).
+	# Jangan membagi gaya flens dengan roda sisi seberang yang sedang unloading:
+	# hal itu membuat L/V melonjak tidak masuk akal ketika cant overbalanced.
+	var lv := flange_force / maxf(q_out, q_axle * 0.05)
 	return {
 		"a_u": a_u,
-		"lv": maxf(lv_out, lv_in),
+		"lv": lv,
 		"limit": nadal_limit(mu),
 		"unload": 1.0 - minf(q_out, q_in) / (q_axle * 0.5),
 		"q_out": q_out,

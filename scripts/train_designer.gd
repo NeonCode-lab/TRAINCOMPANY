@@ -17,6 +17,7 @@ var _composition_label: Label
 var _preview_viewport: SubViewport
 var _preview_root: Node3D
 var _preview_vehicle: Vehicle
+var _preview_camera: Camera3D
 
 
 func _ready() -> void:
@@ -30,15 +31,24 @@ func open_for(consist: Consist) -> void:
 	_suspension.select(1)
 	_wheel.select(0)
 	_brake.select(1)
-	_wheel_radius.value = 0.46
+	_wheel_radius.value = 0.92
 	_livery.color = Color(0.55, 0.08, 0.08)
-	update_composition(consist.vehicles.size())
+	update_composition(consist.vehicles)
 	_refresh_preview()
 
 
-func update_composition(count: int) -> void:
-	if _composition_label != null:
-		_composition_label.text = "Komposisi aktif: %d kendaraan" % count
+func update_composition(vehicles: Array[Vehicle]) -> void:
+	if _composition_label == null:
+		return
+	var counts := [0, 0, 0]
+	for vehicle in vehicles:
+		counts[vehicle.kind] += 1
+	var parts: Array[String] = []
+	for kind in Vehicle.Kind.size():
+		if counts[kind] > 0:
+			parts.append("%d %s" % [counts[kind], Vehicle.KIND_NAMES[kind].to_lower()])
+	_composition_label.text = "  •  ".join(parts) if not parts.is_empty() else "Rangkaian kosong"
+	_composition_label.tooltip_text = "%d kendaraan dalam rangkaian aktif" % vehicles.size()
 
 
 func _build_screen() -> void:
@@ -71,7 +81,7 @@ func _build_screen() -> void:
 	close.pressed.connect(func(): close_requested.emit())
 	header.add_child(close)
 	var preview_box := PanelContainer.new()
-	preview_box.custom_minimum_size = Vector2(0, 220)
+	preview_box.custom_minimum_size = Vector2(0, 280)
 	root.add_child(preview_box)
 	var preview_column := VBoxContainer.new()
 	preview_box.add_child(preview_column)
@@ -85,17 +95,27 @@ func _build_screen() -> void:
 	_preview_viewport.world_3d = World3D.new()
 	var view_container := SubViewportContainer.new()
 	view_container.stretch = true
-	view_container.custom_minimum_size = Vector2(0, 180)
+	view_container.custom_minimum_size = Vector2(0, 235)
 	view_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	view_container.add_child(_preview_viewport)
 	preview_column.add_child(view_container)
 	_preview_root = Node3D.new()
 	_preview_viewport.add_child(_preview_root)
-	var camera := Camera3D.new()
-	camera.position = Vector3(18, 10, 19)
-	_preview_root.add_child(camera)
-	camera.look_at(Vector3(0, 2.0, 0), Vector3.UP)
-	camera.current = true
+	var world_env := WorldEnvironment.new()
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.025, 0.045, 0.07)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.48, 0.58, 0.72)
+	environment.ambient_light_energy = 0.7
+	world_env.environment = environment
+	_preview_root.add_child(world_env)
+	_preview_camera = Camera3D.new()
+	_preview_camera.fov = 42.0
+	_preview_camera.position = Vector3(12, 7.5, 13)
+	_preview_root.add_child(_preview_camera)
+	_preview_camera.look_at(Vector3(0, 2.0, 0), Vector3.UP)
+	_preview_camera.current = true
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42, -28, 0)
 	sun.light_energy = 1.6
@@ -114,6 +134,28 @@ func _build_screen() -> void:
 	floor.material_override = floor_mat
 	floor.position.y = -0.03
 	_preview_root.add_child(floor)
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color(0.42, 0.47, 0.53)
+	rail_mat.metallic = 0.78
+	rail_mat.roughness = 0.28
+	var sleeper_mat := StandardMaterial3D.new()
+	sleeper_mat.albedo_color = Color(0.19, 0.14, 0.10)
+	for side in [-1.0, 1.0]:
+		var rail := MeshInstance3D.new()
+		var rail_mesh := BoxMesh.new()
+		rail_mesh.size = Vector3(0.13, 0.18, 24.0)
+		rail.mesh = rail_mesh
+		rail.material_override = rail_mat
+		rail.position = Vector3(side * 0.75, 0.28, 0)
+		_preview_root.add_child(rail)
+	for i in 20:
+		var sleeper := MeshInstance3D.new()
+		var sleeper_mesh := BoxMesh.new()
+		sleeper_mesh.size = Vector3(1.9, 0.14, 0.28)
+		sleeper.mesh = sleeper_mesh
+		sleeper.material_override = sleeper_mat
+		sleeper.position = Vector3(0, 0.08, -11.0 + float(i) * 1.15)
+		_preview_root.add_child(sleeper)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root.add_child(scroll)
@@ -159,6 +201,9 @@ func _build_screen() -> void:
 	section.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
 	content.add_child(section)
 	_composition_label = Label.new()
+	_composition_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_composition_label.custom_minimum_size = Vector2(0, 34)
+	_composition_label.add_theme_color_override("font_color", Color(0.78, 0.88, 0.94))
 	content.add_child(_composition_label)
 	var add_row := HBoxContainer.new()
 	content.add_child(add_row)
