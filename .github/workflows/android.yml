@@ -51,6 +51,19 @@ jobs:
             exit 1
           fi
 
+      - name: Uji fisika roda-rel
+        run: |
+          if godot --headless --path . --script res://tests/test_wheel_rail.gd > godot-physics-test.log 2>&1; then
+            cat godot-physics-test.log
+          else
+            cat godot-physics-test.log
+            exit 1
+          fi
+          if grep -Eq "FAIL|SCRIPT ERROR|Parse Error" godot-physics-test.log; then
+            echo "Uji fisika roda-rel gagal; APK tidak akan diterbitkan."
+            exit 1
+          fi
+
       - name: Export APK
         run: |
           mkdir -p build/android
