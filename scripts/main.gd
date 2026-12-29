@@ -599,7 +599,7 @@ func _build_train_designer(layer: CanvasLayer) -> void:
 	_designer_wheel = _designer_option(panel, "Profil / material roda", ["Tapak standar", "Tapak komposit adhesi tinggi", "Tapak tahan basah"])
 	_designer_brake = _designer_option(panel, "Sistem pengereman", ["Rem blok konvensional", "Rem cakram", "Elektropneumatik"])
 	var note := Label.new()
-	note.text = "Parameter memengaruhi tenaga, adhesi, transfer beban roda, dan perlambatan rem. Komponen visual detail dan rasio roda akan dikembangkan bertahap."
+	note.text = "Komponen visual bogie, tapak roda, dan perangkat rem ikut berubah. Spesifikasi mesin dan karakter suspensi juga memengaruhi simulasi."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", Color(0.7, 0.82, 0.9))
 	panel.add_child(note)
@@ -656,6 +656,7 @@ func _apply_train_design() -> void:
 		vehicle.bogie_suspension_factor = suspension
 		vehicle.wheel_adhesion_factor = adhesion
 		vehicle.brake_factor = braking
+		vehicle.apply_component_design(_designer_bogie.selected, _designer_wheel.selected, _designer_brake.selected)
 		if vehicle.kind == Vehicle.Kind.LOCO:
 			vehicle.engine_power_w = float(engine["power"])
 			vehicle.max_tractive_effort_n = float(engine["effort"])
