@@ -39,7 +39,7 @@ var _btn_speed: Button
 var _btn_wet: Button
 var _btn_cam: Button
 var _btn_bogie: Button
-var _train_designer: Control
+var _train_designer
 var _hint: Label
 var _msg: Label
 var _info: Label
