@@ -33,22 +33,26 @@ static func nadal_limit(mu: float) -> float:
 ## Hasil: a_u (percepatan samping tak seimbang, + ke luar), lv, limit (Nadal), unload (0 = beban penuh,
 ## 1 = roda terangkat), q_out/q_in (beban roda luar/dalam, N), y (gaya flens, N).
 static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictionary:
+	# Pertahankan tanda kelengkungan: gaya lateral harus berpindah sisi saat tikungan
+	# berubah dari kiri ke kanan. Cant mengikuti arah tikungan, bukan sekadar besar radius.
+	var turn_sign := signf(kappa)
 	var k := absf(kappa)
 	var cant := minf(18.88 * k, 0.15)
-	var a_u := v * v * k - G * cant / 1.5
+	var a_u := turn_sign * (v * v * k - G * cant / 1.5)
 	var q_axle := mass * G / 4.0
 	var f_axle := mass * a_u / 4.0
 	var h: float = CG_HEIGHT[kind] * SUSPENSION_FACTOR
-	var dq := 2.0 * absf(f_axle) * h / GAUGE_C
-	var sgn := 1.0 if a_u >= 0.0 else -1.0
-	var q_out := clampf(q_axle * 0.5 + sgn * dq * 0.5, 0.0, q_axle)
+	# Transfer beban akibat momen guling: delta beban pada tiap sisi = F*h/gauge.
+	var load_transfer := absf(f_axle) * h / GAUGE_C
+	var q_out := clampf(q_axle * 0.5 + load_transfer, 0.0, q_axle)
 	var q_in := q_axle - q_out
 	var mu := flange_friction()
 	var alpha := HALF_WHEELBASE * k
-	var f_cr := mu * q_axle * tanh(CREEP_COEFF * alpha / maxf(mu * q_axle, 1.0))
+	var creep_mag := mu * q_axle * tanh(CREEP_COEFF * alpha / maxf(mu * q_axle, 1.0))
+	var f_cr := turn_sign * creep_mag
 	var y := f_cr + f_axle
-	var lv_out := maxf(y, 0.0) / maxf(q_out, 1.0)
-	var lv_in := maxf(-y, 0.0) / maxf(q_in, 1.0)
+	var lv_out := maxf(y * turn_sign, 0.0) / maxf(q_out, 1.0)
+	var lv_in := maxf(-y * turn_sign, 0.0) / maxf(q_in, 1.0)
 	return {
 		"a_u": a_u,
 		"lv": maxf(lv_out, lv_in),
