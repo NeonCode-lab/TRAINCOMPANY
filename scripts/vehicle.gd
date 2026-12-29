@@ -92,6 +92,7 @@ func setup(k: int) -> void:
 		_build_axle(k2)
 	for e in 2:
 		_build_coupler(e)
+	apply_component_design(_design_suspension, _design_wheel, _design_brake)
 
 
 func front_tip() -> Vector3:
