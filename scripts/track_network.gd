@@ -137,9 +137,9 @@ func _split(edge: TrackEdge, s: float) -> TrackNode:
 	var na := edge.a
 	var nb := edge.b
 	var e1 := TrackEdge.new()
-	e1.setup(na, n, edge.out_a, -d)
+	e1.setup(na, n, edge.out_a, -d, terrain)
 	var e2 := TrackEdge.new()
-	e2.setup(n, nb, d, edge.out_b)
+	e2.setup(n, nb, d, edge.out_b, terrain)
 	na.edges.erase(edge)
 	nb.edges.erase(edge)
 	na.edges.append(e1)
@@ -191,7 +191,7 @@ func _connect(a: TrackNode, b: TrackNode) -> bool:
 		out_a = _reflect(-out_b, c)
 
 	var edge := TrackEdge.new()
-	edge.setup(a, b, out_a, out_b)
+	edge.setup(a, b, out_a, out_b, terrain)
 	var radius := edge.min_radius()
 	var grade := edge.grade()
 	if radius < MIN_RADIUS:
