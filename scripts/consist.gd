@@ -16,8 +16,8 @@ const MAX_SPEED := 22.0
 const BUFFER_TRAVEL := 0.20    # langkah kopel sebelum penyangga (bumper) saling menekan keras (m)
 const BUFFER_K := 3.0e7        # kekakuan penyangga (N/m)
 const HAND_BRAKE := 0.02       # rem tangan menahan sampai 2% (x berat)
-const CLIMB_TIME := 0.12       # lama L/V di atas batas Nadal sebelum flens memanjat (s)
-const LIFT_TIME := 0.2         # lama roda terangkat sebelum kendaraan terguling (s)
+const CLIMB_TIME := 0.25       # lama L/V di atas batas Nadal sebelum flens memanjat (s)
+const LIFT_TIME := 0.35         # lama roda terangkat sebelum kendaraan terguling (s)
 
 var network: TrackNetwork
 var vehicles: Array[Vehicle] = []
@@ -357,7 +357,7 @@ func _check_derail(delta: float) -> void:
 	var worst_au := 0.0
 	var limit := WheelRail.nadal_limit(WheelRail.flange_friction())
 	for veh in vehicles:
-		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv, veh.bogie_suspension_factor)
+		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv, veh.bogie_suspension_factor, veh.wheel_adhesion_factor)
 		veh.lv = ev["lv"]
 		veh.unload = ev["unload"]
 		limit = ev["limit"]

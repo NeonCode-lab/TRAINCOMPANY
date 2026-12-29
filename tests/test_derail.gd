@@ -1,5 +1,5 @@
 extends SceneTree
-## Uji tergelincir: lokomotif masuk tikungan R sekitar 30 m pada 11 m/s harus terguling dengan
+## Uji tergelincir: lokomotif masuk tikungan R sekitar 30 m pada 14 m/s harus terguling dengan
 ## penjelasan fisika (L/V, beban roda, percepatan samping). Pada kecepatan rendah tidak boleh tergelincir.
 ##   godot --headless --fixed-fps 60 --path . --script res://tests/test_derail.gd
 
@@ -39,7 +39,7 @@ func _process(_delta: float) -> bool:
 		for p in [Vector3(-60, 0, 40), Vector3(-30, 0, 40), Vector3(-2, 0, 60)]:
 			n.tap_build(p)
 		n.finish()
-		_start(11.0, 22.0, 8)
+		_start(14.0, 22.0, 8)
 		phase = 1
 		frame = 3
 	if phase == 1 and frame > 3:

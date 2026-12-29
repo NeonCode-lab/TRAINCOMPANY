@@ -39,11 +39,7 @@ var _btn_speed: Button
 var _btn_wet: Button
 var _btn_cam: Button
 var _btn_bogie: Button
-var _designer_popup: PopupPanel
-var _designer_engine: OptionButton
-var _designer_bogie: OptionButton
-var _designer_wheel: OptionButton
-var _designer_brake: OptionButton
+var _train_designer: Control
 var _hint: Label
 var _msg: Label
 var _info: Label
@@ -578,96 +574,84 @@ func _make_button(parent: Control, label: String, callback: Callable) -> Button:
 
 
 func _build_train_designer(layer: CanvasLayer) -> void:
-	_designer_popup = PopupPanel.new()
-	_designer_popup.size = Vector2i(340, 600)
-	layer.add_child(_designer_popup)
-	var panel := VBoxContainer.new()
-	panel.custom_minimum_size = Vector2(310, 0)
-	panel.add_theme_constant_override("separation", 12)
-	_designer_popup.add_child(panel)
-	var title := Label.new()
-	title.text = "TRAIN DESIGNER"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	panel.add_child(title)
-	var intro := Label.new()
-	intro.text = "Rakit spesifikasi rangkaian terpilih. Perubahan langsung memengaruhi simulasi."
-	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	panel.add_child(intro)
-	_designer_engine = _designer_option(panel, "Mesin / penggerak", ["Diesel standar · 1,9 MW", "Diesel berat · 2,8 MW", "Listrik · 4,0 MW"])
-	_designer_bogie = _designer_option(panel, "Paket bogie & suspensi", ["Freight coil · kaku", "Coil progresif · standar", "Air suspension · stabil"])
-	_designer_wheel = _designer_option(panel, "Profil / material roda", ["Tapak standar", "Tapak komposit adhesi tinggi", "Tapak tahan basah"])
-	_designer_brake = _designer_option(panel, "Sistem pengereman", ["Rem blok konvensional", "Rem cakram", "Elektropneumatik"])
-	var note := Label.new()
-	note.text = "Komponen visual bogie, tapak roda, dan perangkat rem ikut berubah. Spesifikasi mesin dan karakter suspensi juga memengaruhi simulasi."
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.add_theme_color_override("font_color", Color(0.7, 0.82, 0.9))
-	panel.add_child(note)
-	var apply_btn := Button.new()
-	apply_btn.text = "TERAPKAN RANCANGAN"
-	apply_btn.custom_minimum_size = Vector2(0, 58)
-	apply_btn.pressed.connect(_apply_train_design)
-	panel.add_child(apply_btn)
-	var close_btn := Button.new()
-	close_btn.text = "Tutup"
-	close_btn.pressed.connect(_designer_popup.hide)
-	panel.add_child(close_btn)
-
-
-func _designer_option(parent: VBoxContainer, caption: String, choices: Array) -> OptionButton:
-	var label := Label.new()
-	label.text = caption
-	parent.add_child(label)
-	var option := OptionButton.new()
-	option.custom_minimum_size = Vector2(0, 48)
-	for choice in choices:
-		option.add_item(choice)
-	parent.add_child(option)
-	return option
+	var designer_script = load("res://scripts/train_designer.gd")
+	_train_designer = designer_script.new()
+	layer.add_child(_train_designer)
+	_train_designer.visible = false
+	_train_designer.design_applied.connect(_apply_custom_train_design)
+	_train_designer.close_requested.connect(_close_train_designer)
+	_train_designer.add_vehicle_requested.connect(_designer_add_vehicle)
+	_train_designer.remove_vehicle_requested.connect(_designer_remove_vehicle)
 
 
 func _open_train_designer() -> void:
 	if fleet.selected == null:
 		_say("Pilih atau taruh rangkaian terlebih dahulu untuk merancangnya.")
 		return
-	_designer_engine.select(0)
-	_designer_bogie.select(1)
-	_designer_wheel.select(0)
-	_designer_brake.select(1)
-	_designer_popup.popup_centered()
+	fleet.selected.throttle = 0
+	fleet.selected.brake_cmd = 1.0
+	fleet.selected.emergency = false
+	_train_designer.open_for(fleet.selected)
+	_train_designer.update_composition(fleet.selected.vehicles.size())
 
 
-func _apply_train_design() -> void:
+func _close_train_designer() -> void:
+	if _train_designer != null:
+		_train_designer.visible = false
+	_refresh_ui()
+
+
+func _designer_add_vehicle(kind: int) -> void:
+	if fleet.selected == null:
+		return
+	if fleet.add_rear(fleet.selected, clampi(kind, 0, Vehicle.Kind.size() - 1)):
+		_train_designer.update_composition(fleet.selected.vehicles.size())
+	_flush_messages()
+
+
+func _designer_remove_vehicle() -> void:
+	if fleet.selected == null or fleet.selected.vehicles.size() <= 1:
+		_say("Rangkaian harus menyisakan minimal satu kendaraan.")
+		return
+	fleet.remove_last(fleet.selected)
+	if fleet.selected != null:
+		_train_designer.update_composition(fleet.selected.vehicles.size())
+	_flush_messages()
+
+
+func _apply_custom_train_design(design: Dictionary) -> void:
 	var consist := fleet.selected
 	if consist == null:
 		_say("Tidak ada rangkaian terpilih.")
-		_designer_popup.hide()
 		return
+	var engine_index := clampi(int(design.get("engine", 0)), 0, 2)
+	var bogie_index := clampi(int(design.get("suspension", 1)), 0, 2)
+	var wheel_index := clampi(int(design.get("wheel", 0)), 0, 2)
+	var brake_index := clampi(int(design.get("brake", 1)), 0, 2)
 	var engine_specs := [
 		{"power": 1.9e6, "effort": 3.2e5, "mass": 90000.0},
 		{"power": 2.8e6, "effort": 4.2e5, "mass": 106000.0},
 		{"power": 4.0e6, "effort": 5.0e5, "mass": 86000.0}
 	]
-	var engine: Dictionary = engine_specs[_designer_engine.selected]
-	var suspension: float = [1.35, 1.2, 1.05][_designer_bogie.selected]
-	var adhesion: float = [1.0, 1.12, 0.92][_designer_wheel.selected]
-	var braking: float = [0.85, 1.0, 1.2][_designer_brake.selected]
+	var engine: Dictionary = engine_specs[engine_index]
+	var suspension: float = [1.35, 1.2, 1.05][bogie_index]
+	var adhesion: float = [1.0, 1.12, 0.92][wheel_index]
+	var braking: float = [0.85, 1.0, 1.2][brake_index]
+	var wheel_radius: float = clampf(float(design.get("wheel_radius", 0.46)), 0.38, 0.55)
+	var livery: Color = design.get("livery", Color(0.55, 0.08, 0.08))
 	for vehicle in consist.vehicles:
 		vehicle.bogie_suspension_factor = suspension
 		vehicle.wheel_adhesion_factor = adhesion
 		vehicle.brake_factor = braking
-		vehicle.apply_component_design(_designer_bogie.selected, _designer_wheel.selected, _designer_brake.selected)
+		vehicle.apply_component_design(bogie_index, wheel_index, brake_index)
+		vehicle.set_wheel_radius(wheel_radius)
+		vehicle.set_livery_color(livery)
 		if vehicle.kind == Vehicle.Kind.LOCO:
 			vehicle.engine_power_w = float(engine["power"])
 			vehicle.max_tractive_effort_n = float(engine["effort"])
 			vehicle.mass = float(engine["mass"])
-	_designer_popup.hide()
-	_say("Rancangan diterapkan: mesin %s, bogie %s, roda %s, rem %s." % [
-		_designer_engine.get_item_text(_designer_engine.selected),
-		_designer_bogie.get_item_text(_designer_bogie.selected),
-		_designer_wheel.get_item_text(_designer_wheel.selected),
-		_designer_brake.get_item_text(_designer_brake.selected)
-	])
+	_train_designer.visible = false
+	_say("Rancangan diterapkan: diameter roda %.2f m, %d kendaraan. Simpan preset untuk memakainya lagi." % [wheel_radius, consist.vehicles.size()])
 
 
 func _setup_environment() -> void:

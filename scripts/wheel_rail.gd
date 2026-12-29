@@ -11,6 +11,7 @@ const CG_HEIGHT := [1.6, 2.1, 2.3]   # tinggi pusat massa bermuatan (m): lokomot
 const SUSPENSION_FACTOR := 1.2   # ayunan pegas memperbesar tinggi efektif pusat massa
 const CREEP_COEFF := 1.0e7       # koefisien rayap lateral Kalker (N)
 const HALF_WHEELBASE := 1.2      # setengah jarak gandar dalam satu bogie (m)
+const CANT_DESIGN_SPEED := 13.9 # kecepatan desain cant (m/s)
 const FLANGE_PLAY := 0.0075      # celah flens ke kepala rel per sisi (m)
 
 static var wet := false
@@ -32,26 +33,28 @@ static func nadal_limit(mu: float) -> float:
 
 ## Hasil: a_u (percepatan samping tak seimbang, + ke luar), lv, limit (Nadal), unload (0 = beban penuh,
 ## 1 = roda terangkat), q_out/q_in (beban roda luar/dalam, N), y (gaya flens, N).
-static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_factor := SUSPENSION_FACTOR) -> Dictionary:
+static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_factor := SUSPENSION_FACTOR, wheel_adhesion_factor := 1.0) -> Dictionary:
 	# Pertahankan tanda kelengkungan: gaya lateral harus berpindah sisi saat tikungan
 	# berubah dari kiri ke kanan. Cant mengikuti arah tikungan, bukan sekadar besar radius.
 	var turn_sign := signf(kappa)
 	var k := absf(kappa)
-	var cant := minf(1.46 * k, 0.15)
+	var cant := minf(GAUGE_C * CANT_DESIGN_SPEED * CANT_DESIGN_SPEED / G * k, 0.15)
 	var a_u := turn_sign * (v * v * k - G * cant / 1.5)
 	var q_axle := mass * G / 4.0
 	var f_axle := mass * a_u / 4.0
-	var h: float = CG_HEIGHT[kind] * suspension_factor
+	var h: float = CG_HEIGHT[clampi(kind, 0, CG_HEIGHT.size() - 1)] * suspension_factor
 	# Transfer beban akibat momen guling: delta beban pada tiap sisi = F*h/gauge.
 	var load_transfer := absf(f_axle) * h / GAUGE_C
 	var load_side := signf(a_u)
 	var q_out := clampf(q_axle * 0.5 + load_side * load_transfer, 0.0, q_axle)
 	var q_in := q_axle - q_out
 	var mu := flange_friction()
-	var alpha := HALF_WHEELBASE * k
-	var creep_mag := mu * q_axle * tanh(CREEP_COEFF * alpha / maxf(mu * q_axle, 1.0))
-	var f_cr := turn_sign * creep_mag
-	var y := f_cr + f_axle
+	# Gaya lateral inersia adalah kebutuhan gaya kontak total, bukan gaya tambahan
+	# di atas gaya rayap. Hanya sisa setelah kapasitas adhesi terlampaui yang
+	# dibebankan ke flens dan dibandingkan dengan batas Nadal.
+	var contact_capacity := adhesion(wheel_adhesion_factor) * q_axle
+	var flange_force := maxf(absf(f_axle) - contact_capacity, 0.0)
+	var y := turn_sign * flange_force
 	var lv_out := maxf(y * turn_sign, 0.0) / maxf(q_out, 1.0)
 	var lv_in := maxf(-y * turn_sign, 0.0) / maxf(q_in, 1.0)
 	return {
@@ -62,4 +65,6 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_
 		"q_out": q_out,
 		"q_in": q_in,
 		"y": y,
+		"flange_force": flange_force,
+		"cant": cant,
 	}

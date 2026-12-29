@@ -70,6 +70,9 @@ var _brake_shoes: Array[MeshInstance3D] = []
 var _design_suspension := 1
 var _design_wheel := 0
 var _design_brake := 1
+var _wheel_radius := WHEEL_RADIUS
+var _wheel_flanges: Array[MeshInstance3D] = []
+var _livery_material: StandardMaterial3D
 
 
 func setup(k: int) -> void:
@@ -159,7 +162,7 @@ func set_flange_stress(r: float) -> void:
 
 
 func spin(distance: float, driven_slip: float) -> void:
-	var ang := distance / WHEEL_RADIUS * (1.0 + driven_slip)
+	var ang := distance / _wheel_radius * (1.0 + driven_slip)
 	for s in _spins:
 		s.rotation.x = fposmod(s.rotation.x + ang, TAU)
 
@@ -244,6 +247,7 @@ func _process(delta: float) -> void:
 
 func _build_loco() -> void:
 	var paint := _paint(Color(0.55, 0.08, 0.08), 0.3, 0.4)
+	_livery_material = paint
 	var yellow := _paint(Color(0.9, 0.75, 0.1), 0.2, 0.45)
 	var dark := _paint(Color(0.05, 0.07, 0.1), 0.6, 0.1)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
@@ -264,6 +268,7 @@ func _build_loco() -> void:
 
 func _build_boxcar() -> void:
 	var red := _paint(Color(0.45, 0.2, 0.12), 0.1, 0.7)
+	_livery_material = red
 	var door := _paint(Color(0.3, 0.14, 0.09), 0.1, 0.8)
 	var roof := _paint(Color(0.6, 0.6, 0.6), 0.2, 0.6)
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
@@ -280,6 +285,7 @@ func _build_boxcar() -> void:
 
 func _build_tanker() -> void:
 	var tank := _paint(Color(0.72, 0.74, 0.77), 0.8, 0.35)
+	_livery_material = tank
 	var steel := _paint(Color(0.12, 0.12, 0.13), 0.6, 0.5)
 	_box(_body, Vector3(2.4, 0.3, 14.0), Vector3(0, 1.15, 0), steel)
 	var mi := MeshInstance3D.new()
@@ -361,7 +367,11 @@ func _build_axle(_k: int) -> void:
 		wheel.rotation_degrees = Vector3(0, 0, 90)
 		spin.add_child(wheel)
 		_wheel_treads.append(wheel)
-		_cyl_x(spin, WHEEL_RADIUS + 0.04, 0.03, Vector3(sx * (WC - 0.0525), 0, 0), _flange_mat)
+		var flange := _cyl_mesh(WHEEL_RADIUS + 0.04, 0.03, _flange_mat)
+		flange.position = Vector3(sx * (WC - 0.0525), 0, 0)
+		flange.rotation_degrees = Vector3(0, 0, 90)
+		spin.add_child(flange)
+		_wheel_flanges.append(flange)
 		_cyl_x(spin, 0.36, 0.17, Vector3(x, 0, 0), rust)
 		_cyl_x(spin, 0.13, 0.22, Vector3(x + sx * 0.01, 0, 0), steel)
 		_box(spin, Vector3(0.012, 0.2, 0.05), Vector3(x + sx * 0.092, 0.24, 0), white if sx > 0.0 else orange)
@@ -418,6 +428,29 @@ func apply_component_design(suspension_type: int, wheel_type: int, brake_type: i
 		part.visible = _design_brake != 0
 	for part in _brake_shoes:
 		part.visible = _design_brake == 0
+
+
+## Atur diameter roda yang dapat dirancang; pusat roda tetap berada pada tinggi rel.
+func set_wheel_radius(radius: float) -> void:
+	_wheel_radius = clampf(radius, 0.38, 0.55)
+	for part in _wheel_treads:
+		var mesh := part.mesh as CylinderMesh
+		if mesh != null:
+			mesh.top_radius = _wheel_radius
+			mesh.bottom_radius = _wheel_radius
+	for part in _wheel_flanges:
+		var mesh := part.mesh as CylinderMesh
+		if mesh != null:
+			mesh.top_radius = _wheel_radius + 0.04
+			mesh.bottom_radius = _wheel_radius + 0.04
+	for spin_node in _spins:
+		spin_node.position.y = 0.37 + _wheel_radius
+
+
+## Ubah warna livery utama badan kendaraan.
+func set_livery_color(color: Color) -> void:
+	if _livery_material != null:
+		_livery_material.albedo_color = color
 
 
 func _build_coupler(e: int) -> void:
