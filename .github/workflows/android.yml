@@ -3,8 +3,6 @@ name: Build Android APK
 on:
   push:
     branches: [main]
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -55,8 +53,13 @@ jobs:
           name: traincompany-apk
           path: build/android/traincompany.apk
 
-      - name: Lampirkan APK ke release
-        if: github.event_name == 'release'
+      - name: Buat GitHub Release dan lampirkan APK
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: TRAINCOMPANY Build #${{ github.run_number }}
+          body: |
+            APK otomatis dari commit ${{ github.sha }} pada branch main.
           files: build/android/traincompany.apk
+          make_latest: true
