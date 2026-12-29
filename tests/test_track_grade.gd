@@ -1,5 +1,5 @@
 extends SceneTree
-## Uji rel standar mengikuti kontur tanah naik-turun tanpa undakan atau grade berlebih.
+## Uji rel standar mengikuti kontur tanah curam tanpa batas grade buatan.
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -8,10 +8,10 @@ func _initialize() -> void:
 func _run() -> void:
 	var terrain := Terrain.new()
 	root.add_child(terrain)
-	# Profil bukit/lembah halus dengan kelandaian maksimum di bawah 4%.
+	# Profil bukit/lembah dengan kemiringan yang sengaja melampaui 4%.
 	for iz in Terrain.RES:
 		var z := float(iz) * Terrain.STEP - Terrain.HALF
-		var height := 0.02 * z + 0.8 * sin(z / 60.0)
+		var height := 0.08 * z + 2.0 * sin(z / 60.0)
 		for ix in Terrain.RES:
 			terrain.heights[iz * Terrain.RES + ix] = height
 	terrain._dirty = false
@@ -37,9 +37,9 @@ func _run() -> void:
 
 	var endpoint_ok := edge.point_at(0.0).distance_to(start.pos) < 0.01 and edge.point_at(edge.length).distance_to(finish.pos) < 0.01
 	var profile_ok := max_error < 0.08 and has_uphill_tangent and has_downhill_tangent
-	var grade_ok := edge.grade() < 0.04
+	var grade_ok := edge.grade() > 0.04
 	print("track length=", edge.length, " max terrain error=", max_error, " grade=", edge.grade() * 100.0, "%")
-	print("endpoints=", endpoint_ok, " follows hills=", profile_ok, " standard grade=", grade_ok)
+	print("endpoints=", endpoint_ok, " follows hills=", profile_ok, " steep grade allowed=", grade_ok)
 	if endpoint_ok and profile_ok and grade_ok:
 		print("PASS")
 		quit(0)

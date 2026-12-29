@@ -9,7 +9,6 @@ signal changed
 signal edge_split(old_edge: TrackEdge, first: TrackEdge, second: TrackEdge)
 
 const MIN_RADIUS := 20.0
-const MAX_GRADE := 0.04  # rel standar adhesi; tanjakan lebih curam kelak memakai rel gerigi
 const MIN_LENGTH := 6.0
 const SNAP_NODE := 6.0
 const SNAP_EDGE := 3.0
@@ -201,12 +200,7 @@ func _connect(a: TrackNode, b: TrackNode) -> bool:
 	if (a.edges.size() == 2 or b.edges.size() == 2) and radius < TURNOUT_MIN_RADIUS:
 		message = "Cabang wesel butuh radius minimal %d m (wesel standar), ini %d m. Ketuk titik tujuan yang lebih jauh dan searah." % [int(TURNOUT_MIN_RADIUS), int(radius)]
 		edge.free()
-		return false
-	if grade > MAX_GRADE:
-		message = "Tanjakan %.1f%% terlalu curam untuk rel standar (maksimum %.0f%%). Ubah kontur tanah atau tunggu sistem rel gerigi." % [grade * 100.0, MAX_GRADE * 100.0]
-		edge.free()
-		return false
-
+		return false\n
 	_register(a)
 	_register(b)
 	a.edges.append(edge)
