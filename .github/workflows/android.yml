@@ -40,8 +40,12 @@ jobs:
 
       - name: Validasi project dan script
         run: |
-          set -o pipefail
-          godot --headless --editor --path . --quit 2>&1 | tee godot-validation.log
+          if godot --headless --editor --path . --quit > godot-validation.log 2>&1; then
+            cat godot-validation.log
+          else
+            cat godot-validation.log
+            exit 1
+          fi
           if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" godot-validation.log; then
             echo "Validasi GDScript gagal; APK tidak akan diterbitkan."
             exit 1
@@ -49,9 +53,13 @@ jobs:
 
       - name: Export APK
         run: |
-          set -o pipefail
           mkdir -p build/android
-          godot --headless --verbose --path . --export-debug "Android" build/android/traincompany.apk 2>&1 | tee godot-export.log
+          if godot --headless --verbose --path . --export-debug "Android" build/android/traincompany.apk > godot-export.log 2>&1; then
+            cat godot-export.log
+          else
+            cat godot-export.log
+            exit 1
+          fi
           if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" godot-export.log; then
             echo "Export menemukan error GDScript; APK tidak akan diterbitkan."
             exit 1
