@@ -23,6 +23,8 @@ var kind_index := 1
 var bogie_index := 0
 
 var _btn_mode: Button
+var _btn_route: Button
+var _route_menu: PopupMenu
 var _btn_done: Button
 var _btn_brush: Button
 var _btn_radius: Button
@@ -62,26 +64,72 @@ func _ready() -> void:
 	network.edge_split.connect(fleet.on_edge_split)
 	fleet.selection_changed.connect(_on_selection_changed)
 	_refresh_ui()
-	_build_demo()
+	_load_route(0)
 	_start_ambient()
 
 
-# Contoh awal: dua bukit, jalur utama, satu wesel dengan jalur cabang (radius standar), lokomotif di
-# jalur utama, dan dua gerbong yang diparkir di ujung jalur cabang untuk dikopel.
+# Rute siap main dibangun otomatis dari titik-titik kurva tertutup.
 func _build_demo() -> void:
-	terrain.brush(Terrain.Brush.RAISE, Vector3(62, 0, 52), 34.0, 9.0)
-	terrain.brush(Terrain.Brush.RAISE, Vector3(-65, 0, -55), 28.0, 6.0)
-	for p in [Vector3(-70, 0, 25), Vector3(-35, 0, 8), Vector3(0, 0, -4), Vector3(45, 0, -22)]:
-		network.tap_build(p)
+	_load_route(0)
+
+
+func _load_route(route_id: int) -> void:
 	network.finish()
-	network.tap_build(Vector3(-35, 0, 8))
-	network.tap_build(Vector3(40, 0, 2))
+	fleet.clear_all()
+	network.clear_all()
+	terrain.reset_heightmap()
+	var route_names := ["Lingkar Lembah", "Lintas Pesisir", "Pegunungan"]
+	var rx := [155.0, 205.0, 175.0][route_id]
+	var rz := [115.0, 105.0, 165.0][route_id]
+	var count := 20
+	var points: Array[Vector3] = []
+	for i in count:
+		var angle := TAU * float(i) / float(count)
+		var x := cos(angle) * rx
+		var z := sin(angle) * rz
+		var y := 0.0
+		if route_id == 0:
+			y = 5.0 * sin(angle * 2.0) + 2.0 * cos(angle * 3.0)
+		elif route_id == 1:
+			y = 2.0 * sin(angle * 2.0) + 1.0 * cos(angle * 5.0)
+		else:
+			y = 8.0 * sin(angle * 2.0) + 4.0 * cos(angle * 3.0)
+		points.append(Vector3(x, y, z))
+	if points.is_empty():
+		return
+	network.tap_build(points[0])
+	for i in range(1, points.size()):
+		network.tap_build(points[i])
+	network.tap_build(points[0])
 	network.finish()
 	network.message = ""
-	if network.edges.size() >= 4:
-		fleet.spawn([Vehicle.Kind.LOCO], network.edges[0], 30.0, 1)
-		var siding: TrackEdge = network.edges[network.edges.size() - 1]
-		fleet.spawn([Vehicle.Kind.BOXCAR, Vehicle.Kind.TANKER], siding, siding.length - 4.0, 1)
+	if not network.edges.is_empty():
+		var start_edge: TrackEdge = network.edges[0]
+		fleet.spawn([Vehicle.Kind.LOCO, Vehicle.Kind.BOXCAR, Vehicle.Kind.TANKER], start_edge, minf(35.0, start_edge.length * 0.35), 1)
+		rig.position = Vector3(0.0, 240.0, 360.0)
+		rig.yaw = 0.0
+		rig.pitch = -0.48
+		rig.set_mode(CameraRig.Mode.FREE)
+		_say("Rute %s siap. Panjang lintasan sekitar %.1f km." % [route_names[route_id], _route_length_km()])
+	else:
+		_say("Rute gagal dibuat. Coba pilih rute lain.")
+	_refresh_ui()
+
+
+func _route_length_km() -> float:
+	var total := 0.0
+	for edge in network.edges:
+		total += edge.length
+	return total / 1000.0
+
+
+func _show_route_menu() -> void:
+	_route_menu.position = Vector2i(_btn_route.global_position + Vector2(0.0, _btn_route.size.y))
+	_route_menu.popup()
+
+
+func _select_route(route_id: int) -> void:
+	_load_route(clampi(route_id, 0, 2))
 
 
 func _process(delta: float) -> void:
@@ -414,6 +462,13 @@ func _build_ui() -> void:
 	bar.add_theme_constant_override("v_separation", 8)
 	layer.add_child(bar)
 
+	_btn_route = _make_button(bar, "Pilih rute", _show_route_menu)
+	_route_menu = PopupMenu.new()
+	_route_menu.add_item("Lingkar Lembah — pemula", 0)
+	_route_menu.add_item("Lintas Pesisir — panjang", 1)
+	_route_menu.add_item("Pegunungan — menantang", 2)
+	_route_menu.id_pressed.connect(_select_route)
+	layer.add_child(_route_menu)
 	_btn_mode = _make_button(bar, "Mode", _cycle_tool)
 	_btn_done = _make_button(bar, "Selesai", _done)
 	_make_button(bar, "Undo", _undo)
@@ -471,8 +526,8 @@ func _setup_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -30, 0)
 	sun.light_energy = 1.2
-	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 150.0
+	sun.shadow_enabled = false
+	sun.directional_shadow_max_distance = 80.0
 	add_child(sun)
 
 	var sky := Sky.new()
@@ -481,10 +536,10 @@ func _setup_environment() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.7, 0.78, 0.88)
-	env.fog_density = 0.002
+	env.fog_density = 0.0012
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
 	add_child(world_env)
@@ -492,7 +547,7 @@ func _setup_environment() -> void:
 	# Dataran luas di bawah medan supaya tepi medan tidak menggantung.
 	var outer := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(3000, 3000)
+	plane.size = Vector2(5000, 5000)
 	outer.mesh = plane
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(0.2, 0.27, 0.15)
