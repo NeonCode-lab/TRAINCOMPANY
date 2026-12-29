@@ -70,8 +70,13 @@ func _conform_to_terrain(terrain_ref: Terrain) -> void:
 		samples.append(p)
 	curve = Curve3D.new()
 	curve.bake_interval = 0.35
-	for p in samples:
-		curve.add_point(p)
+	for i in samples.size():
+		var prev: Vector3 = samples[maxi(i - 1, 0)]
+		var next: Vector3 = samples[mini(i + 1, samples.size() - 1)]
+		var tangent := (next - prev) / 2.0
+		var handle := minf(tangent.length() / 3.0, 1.0)
+		var offset := tangent.normalized() * handle if tangent.length() > 0.001 else Vector3.ZERO
+		curve.add_point(samples[i], -offset, offset)
 
 
 
