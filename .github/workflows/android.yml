@@ -38,15 +38,24 @@ jobs:
           EOF
           done
 
-      - name: Import resource
+      - name: Validasi project dan script
         run: |
-          godot --headless --import || true
-          godot --headless --import || true
+          set -o pipefail
+          godot --headless --editor --path . --quit 2>&1 | tee godot-validation.log
+          if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" godot-validation.log; then
+            echo "Validasi GDScript gagal; APK tidak akan diterbitkan."
+            exit 1
+          fi
 
       - name: Export APK
         run: |
+          set -o pipefail
           mkdir -p build/android
-          godot --headless --verbose --export-debug "Android" build/android/traincompany.apk
+          godot --headless --verbose --path . --export-debug "Android" build/android/traincompany.apk 2>&1 | tee godot-export.log
+          if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" godot-export.log; then
+            echo "Export menemukan error GDScript; APK tidak akan diterbitkan."
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
