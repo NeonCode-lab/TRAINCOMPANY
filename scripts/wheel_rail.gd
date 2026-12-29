@@ -54,7 +54,7 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_
 	# dibebankan ke flens dan dibandingkan dengan batas Nadal.
 	var contact_capacity := adhesion(wheel_adhesion_factor) * q_axle
 	var flange_force := maxf(absf(f_axle) - contact_capacity, 0.0)
-	var y := turn_sign * flange_force
+	var y := signf(a_u) * flange_force
 	var lv_out := maxf(y * turn_sign, 0.0) / maxf(q_out, 1.0)
 	var lv_in := maxf(-y * turn_sign, 0.0) / maxf(q_in, 1.0)
 	return {
