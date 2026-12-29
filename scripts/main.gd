@@ -45,9 +45,50 @@ var _info: Label
 var _msg_time := 0.0
 
 
+var _loading_layer: CanvasLayer
+var _loading_label: Label
+
+
+func _show_loading(message: String) -> void:
+	if _loading_layer == null:
+		_loading_layer = CanvasLayer.new()
+		_loading_layer.layer = 100
+		var background := ColorRect.new()
+		background.color = Color(0.025, 0.045, 0.075, 1.0)
+		background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_loading_layer.add_child(background)
+		_loading_label = Label.new()
+		_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_loading_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_loading_label.add_theme_font_size_override("font_size", 26)
+		_loading_label.add_theme_color_override("font_color", Color(0.65, 0.9, 1.0))
+		_loading_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		_loading_label.offset_left = -260
+		_loading_label.offset_top = -35
+		_loading_label.offset_right = 260
+		_loading_label.offset_bottom = 35
+		_loading_layer.add_child(_loading_label)
+		add_child(_loading_layer)
+	_loading_label.text = message
+	_loading_layer.visible = true
+
+
+func _set_loading(message: String) -> void:
+	if _loading_label != null:
+		_loading_label.text = message
+
+
+func _hide_loading() -> void:
+	if _loading_layer != null:
+		_loading_layer.visible = false
+
+
 func _ready() -> void:
+	_show_loading("Menyiapkan dunia...")
+	await get_tree().process_frame
 	_setup_environment()
 	add_child(terrain)
+	await get_tree().process_frame
 	network.terrain = terrain
 	add_child(network)
 	fleet.network = network
@@ -64,8 +105,9 @@ func _ready() -> void:
 	network.edge_split.connect(fleet.on_edge_split)
 	fleet.selection_changed.connect(_on_selection_changed)
 	_refresh_ui()
-	_load_route(0)
+	await _load_route(0)
 	_start_ambient()
+	_hide_loading()
 
 
 # Rute siap main dibangun otomatis dari titik-titik kurva tertutup.
@@ -74,6 +116,8 @@ func _build_demo() -> void:
 
 
 func _load_route(route_id: int) -> void:
+	_show_loading("Membangun rute...")
+	await get_tree().process_frame
 	network.finish()
 	fleet.clear_all()
 	network.clear_all()
@@ -100,6 +144,9 @@ func _load_route(route_id: int) -> void:
 	network.tap_build(points[0])
 	for i in range(1, points.size()):
 		network.tap_build(points[i])
+		if i % 4 == 0:
+			_set_loading("Membangun rel %d/%d..." % [i, points.size()])
+			await get_tree().process_frame
 	network.tap_build(points[0])
 	network.finish()
 	network.message = ""
@@ -114,6 +161,7 @@ func _load_route(route_id: int) -> void:
 	else:
 		_say("Rute gagal dibuat. Coba pilih rute lain.")
 	_refresh_ui()
+	_hide_loading()
 
 
 func _route_length_km() -> float:
