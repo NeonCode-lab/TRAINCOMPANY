@@ -20,6 +20,12 @@ const AX_FROM_LEAD := [0.0, 2.4, 10.0, 12.4]  # jarak 4 gandar dari gandar depan
 
 var kind: int = Kind.LOCO
 var mass := 80000.0
+# Parameter desain yang dapat diubah pemain melalui Train Designer.
+var engine_power_w := 1.9e6
+var max_tractive_effort_n := 3.2e5
+var brake_factor := 1.0
+var bogie_suspension_factor := 1.2
+var wheel_adhesion_factor := 1.0
 var flipped := false
 var knuckle_open := [true, true]    # [ujung depan, ujung belakang]
 var center := Vector3.ZERO
