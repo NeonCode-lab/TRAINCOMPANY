@@ -93,9 +93,9 @@ func _build_screen() -> void:
 	_preview_viewport.add_child(_preview_root)
 	var camera := Camera3D.new()
 	camera.position = Vector3(18, 10, 19)
+	_preview_root.add_child(camera)
 	camera.look_at(Vector3(0, 2.0, 0), Vector3.UP)
 	camera.current = true
-	_preview_root.add_child(camera)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42, -28, 0)
 	sun.light_energy = 1.6
