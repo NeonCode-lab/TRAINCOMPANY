@@ -7,8 +7,8 @@ extends Node3D
 const GAUGE := 1.435                       # jarak antar sisi dalam kepala rel (m)
 const HEAD_W := 0.07
 const RC := GAUGE / 2.0 + HEAD_W / 2.0     # sumbu kepala rel dari sumbu jalur (0,7525 m)
-const SLEEPER_SPACING := 0.6
-const RAIL_STEP := 0.5
+const SLEEPER_SPACING := 1.0
+const RAIL_STEP := 0.8
 const BLADE_LEN := 7.0                     # panjang lidah wesel (m)
 const BLADE_GAP := 0.11                    # bukaan ujung lidah (m)
 const FROG_HALF_GAP := 0.3                 # setengah celah rel di jantung wesel (m)
@@ -197,8 +197,8 @@ func rebuild_meshes() -> void:
 	_make_mm(feet, Vector3(0.15, 0.02, 1.0), steel)
 
 	var ballast: Array[Transform3D] = []
-	for i in int(length / 1.0):
-		var s := (i + 0.5)
+	for i in int(length / 1.5):
+		var s := (i + 0.5) * 1.5
 		var zone := _zone_sep(s)
 		if zone < 0.0:
 			continue    # ruas cabang: balast di zona wesel digambar oleh ruas utama
