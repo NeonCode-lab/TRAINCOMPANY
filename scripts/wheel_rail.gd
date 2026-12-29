@@ -44,7 +44,8 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictiona
 	var h: float = CG_HEIGHT[kind] * SUSPENSION_FACTOR
 	# Transfer beban akibat momen guling: delta beban pada tiap sisi = F*h/gauge.
 	var load_transfer := absf(f_axle) * h / GAUGE_C
-	var q_out := clampf(q_axle * 0.5 + load_transfer, 0.0, q_axle)
+	var load_side := signf(a_u)
+	var q_out := clampf(q_axle * 0.5 + load_side * load_transfer, 0.0, q_axle)
 	var q_in := q_axle - q_out
 	var mu := flange_friction()
 	var alpha := HALF_WHEELBASE * k
