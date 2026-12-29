@@ -606,7 +606,7 @@ func _designer_add_vehicle(kind: int) -> void:
 	if fleet.selected == null:
 		return
 	if fleet.add_rear(fleet.selected, clampi(kind, 0, Vehicle.Kind.size() - 1)):
-		_train_designer.update_composition(fleet.selected.vehicles.size())
+		_train_designer.update_composition(fleet.selected.vehicles)
 	_flush_messages()
 
 
@@ -616,7 +616,7 @@ func _designer_remove_vehicle() -> void:
 		return
 	fleet.remove_last(fleet.selected)
 	if fleet.selected != null:
-		_train_designer.update_composition(fleet.selected.vehicles.size())
+		_train_designer.update_composition(fleet.selected.vehicles)
 	_flush_messages()
 
 
