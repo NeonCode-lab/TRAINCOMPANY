@@ -7,8 +7,8 @@ extends Node3D
 const GAUGE := 1.435                       # jarak antar sisi dalam kepala rel (m)
 const HEAD_W := 0.07
 const RC := GAUGE / 2.0 + HEAD_W / 2.0     # sumbu kepala rel dari sumbu jalur (0,7525 m)
-const SLEEPER_SPACING := 1.0
-const RAIL_STEP := 0.8
+const SLEEPER_SPACING := 0.65
+const RAIL_STEP := 0.4
 const BLADE_LEN := 7.0                     # panjang lidah wesel (m)
 const BLADE_GAP := 0.11                    # bukaan ujung lidah (m)
 const FROG_HALF_GAP := 0.3                 # setengah celah rel di jantung wesel (m)
@@ -207,6 +207,8 @@ func rebuild_meshes() -> void:
 		ballast.append(Transform3D(wide, point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.07))
 	_make_mm(ballast, Vector3(3.4, 0.14, 1.0), _mat(Color(0.35, 0.34, 0.33), 0.0, 1.0))
 	var sleepers: Array[Transform3D] = []
+	var baseplates: Array[Transform3D] = []
+	var clips: Array[Transform3D] = []
 	for i in int(length / SLEEPER_SPACING):
 		var s := (i + 0.5) * SLEEPER_SPACING
 		var zone := _zone_sep(s)
@@ -214,8 +216,16 @@ func rebuild_meshes() -> void:
 			continue
 		var bs := surface_basis(s)
 		var long_sleeper := Basis(bs.x * ((2.6 + zone) / 2.6), bs.y, bs.z)
-		sleepers.append(Transform3D(long_sleeper, point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.1))
-	_make_mm(sleepers, Vector3(2.6, 0.2, 0.25), _mat(Color(0.25, 0.17, 0.1), 0.0, 0.9))
+		var center := point_at(s) + bs.x * float(blade_side) * zone * 0.5 + bs.y * 0.1
+		sleepers.append(Transform3D(long_sleeper, center))
+		for side in [-1.0, 1.0]:
+			var rail_pos := center + bs.x * side * RC + bs.y * 0.115
+			baseplates.append(Transform3D(bs, rail_pos))
+			clips.append(Transform3D(bs, rail_pos + bs.x * 0.065 + bs.y * 0.055))
+			clips.append(Transform3D(bs, rail_pos - bs.x * 0.065 + bs.y * 0.055))
+	_make_mm(sleepers, Vector3(2.6, 0.2, 0.25), _mat(Color(0.20, 0.14, 0.085), 0.0, 0.92))
+	_make_mm(baseplates, Vector3(0.22, 0.025, 0.32), _mat(Color(0.12, 0.13, 0.14), 0.82, 0.42))
+	_make_mm(clips, Vector3(0.035, 0.035, 0.20), _mat(Color(0.10, 0.11, 0.12), 0.9, 0.35))
 
 	# Sambungan rel: dua pelat penyambung (fishplate) di tiap sisi badan rel dan celah sempit di kepala rel.
 	var plates: Array[Transform3D] = []
