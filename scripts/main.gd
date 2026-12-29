@@ -123,14 +123,14 @@ func _load_route(route_id: int) -> void:
 	network.clear_all()
 	terrain.reset_heightmap()
 	var route_names := ["Lingkar Lembah", "Lintas Pesisir", "Pegunungan"]
-	var rx := [155.0, 205.0, 175.0][route_id]
-	var rz := [115.0, 105.0, 165.0][route_id]
+	var rx: float = [155.0, 205.0, 175.0][route_id]
+	var rz: float = [115.0, 105.0, 165.0][route_id]
 	var count := 20
 	var points: Array[Vector3] = []
 	for i in count:
 		var angle := TAU * float(i) / float(count)
-		var x := cos(angle) * rx
-		var z := sin(angle) * rz
+		var x: float = cos(angle) * rx
+		var z: float = sin(angle) * rz
 		var y := 0.0
 		if route_id == 0:
 			y = 1.2 * sin(angle * 2.0) + 0.5 * cos(angle * 3.0)
