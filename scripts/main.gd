@@ -579,10 +579,10 @@ func _make_button(parent: Control, label: String, callback: Callable) -> Button:
 
 func _build_train_designer(layer: CanvasLayer) -> void:
 	_designer_popup = PopupPanel.new()
-	_designer_popup.size = Vector2i(520, 620)
+	_designer_popup.size = Vector2i(340, 600)
 	layer.add_child(_designer_popup)
 	var panel := VBoxContainer.new()
-	panel.custom_minimum_size = Vector2(480, 0)
+	panel.custom_minimum_size = Vector2(310, 0)
 	panel.add_theme_constant_override("separation", 12)
 	_designer_popup.add_child(panel)
 	var title := Label.new()
