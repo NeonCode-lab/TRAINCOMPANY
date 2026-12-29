@@ -10,9 +10,7 @@ const G := 9.81
 const COUPLER_K := 3.0e6       # kekakuan kopel (N/m)
 const SLACK := 0.06            # kelonggaran bebas ke tiap arah (m)
 const BREAK_FORCE := 1.1e6     # gaya tarik yang memutus kopel (N)
-const LOCO_POWER := 1.9e6      # daya di roda (W)
-const LOCO_F_START := 3.2e5    # gaya tarik maksimum (N)
-const SERVICE_DECEL := 0.75    # perlambatan rem dinas penuh (m/s^2)
+const SERVICE_DECEL := 0.75    # perlambatan rem dinas penuh dasar (m/s^2)
 const EMERGENCY_DECEL := 1.1
 const MAX_SPEED := 22.0
 const BUFFER_TRAVEL := 0.20    # langkah kopel sebelum penyangga (bumper) saling menekan keras (m)
@@ -285,7 +283,7 @@ func _substep(h: float) -> float:
 		if throttle == 0 and absf(v) < 0.15:
 			grav -= clampf(grav, -m * G * 0.02, m * G * 0.02)   # rem tangan menahan gaya berat sampai 2%
 		var f_drive := _f[i] + trac + grav
-		var f_stop := _resist(i, absf(v)) + veh.brake * (EMERGENCY_DECEL if emergency else SERVICE_DECEL) * m
+		var f_stop := _resist(i, absf(v)) + veh.brake * (EMERGENCY_DECEL if emergency else SERVICE_DECEL * veh.brake_factor) * m
 		if veh.handbrake:
 			f_stop += HAND_BRAKE * m * G
 		if absf(v) <= 0.001:
@@ -331,8 +329,8 @@ func _traction(veh: Vehicle, v: float) -> float:
 	var thr := float(throttle) / 8.0
 	if v >= max_speed:
 		thr = 0.0
-	var demand := minf(LOCO_F_START, LOCO_POWER / maxf(v, 0.5)) * thr
-	var limit := WheelRail.adhesion() / (1.0 + 0.02 * v) * veh.mass * G    # adhesi turun terhadap kecepatan
+	var demand := minf(veh.max_tractive_effort_n, veh.engine_power_w / maxf(v, 0.5)) * thr
+	var limit := WheelRail.adhesion(veh.wheel_adhesion_factor) / (1.0 + 0.02 * v) * veh.mass * G    # adhesi turun terhadap kecepatan
 	if demand > limit:
 		veh.slip = minf((demand / limit - 1.0) * 0.6 + 0.1, 0.7)
 		return limit * 0.75
@@ -359,7 +357,7 @@ func _check_derail(delta: float) -> void:
 	var worst_au := 0.0
 	var limit := WheelRail.nadal_limit(WheelRail.flange_friction())
 	for veh in vehicles:
-		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv)
+		var ev := WheelRail.evaluate(veh.kind, veh.mass, absf(veh.vel), veh.curv, veh.bogie_suspension_factor)
 		veh.lv = ev["lv"]
 		veh.unload = ev["unload"]
 		limit = ev["limit"]
@@ -427,8 +425,8 @@ func _traction_estimate(veh: Vehicle) -> float:
 	var thr := float(throttle) / 8.0
 	if v >= max_speed:
 		thr = 0.0
-	var demand := minf(LOCO_F_START, LOCO_POWER / maxf(v, 0.5)) * thr
-	var limit := WheelRail.adhesion() / (1.0 + 0.02 * v) * veh.mass * G
+	var demand := minf(veh.max_tractive_effort_n, veh.engine_power_w / maxf(v, 0.5)) * thr
+	var limit := WheelRail.adhesion(veh.wheel_adhesion_factor) / (1.0 + 0.02 * v) * veh.mass * G
 	return minf(demand, limit * 0.75) if demand > limit else demand
 
 
