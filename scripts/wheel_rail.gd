@@ -20,8 +20,8 @@ static func flange_friction() -> float:
 	return 0.20 if wet else 0.35
 
 
-static func adhesion() -> float:
-	return 0.18 if wet else 0.30
+static func adhesion(multiplier := 1.0) -> float:
+	return (0.18 if wet else 0.30) * multiplier
 
 
 ## Batas Nadal: gaya samping / beban vertikal maksimum sebelum flens memanjat rel.
@@ -32,7 +32,7 @@ static func nadal_limit(mu: float) -> float:
 
 ## Hasil: a_u (percepatan samping tak seimbang, + ke luar), lv, limit (Nadal), unload (0 = beban penuh,
 ## 1 = roda terangkat), q_out/q_in (beban roda luar/dalam, N), y (gaya flens, N).
-static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictionary:
+static func evaluate(kind: int, mass: float, v: float, kappa: float, suspension_factor := SUSPENSION_FACTOR) -> Dictionary:
 	# Pertahankan tanda kelengkungan: gaya lateral harus berpindah sisi saat tikungan
 	# berubah dari kiri ke kanan. Cant mengikuti arah tikungan, bukan sekadar besar radius.
 	var turn_sign := signf(kappa)
@@ -41,7 +41,7 @@ static func evaluate(kind: int, mass: float, v: float, kappa: float) -> Dictiona
 	var a_u := turn_sign * (v * v * k - G * cant / 1.5)
 	var q_axle := mass * G / 4.0
 	var f_axle := mass * a_u / 4.0
-	var h: float = CG_HEIGHT[kind] * SUSPENSION_FACTOR
+	var h: float = CG_HEIGHT[kind] * suspension_factor
 	# Transfer beban akibat momen guling: delta beban pada tiap sisi = F*h/gauge.
 	var load_transfer := absf(f_axle) * h / GAUGE_C
 	var load_side := signf(a_u)
