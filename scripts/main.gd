@@ -577,6 +577,98 @@ func _make_button(parent: Control, label: String, callback: Callable) -> Button:
 	return b
 
 
+func _build_train_designer(layer: CanvasLayer) -> void:
+	_designer_popup = PopupPanel.new()
+	_designer_popup.size = Vector2i(520, 620)
+	layer.add_child(_designer_popup)
+	var panel := VBoxContainer.new()
+	panel.custom_minimum_size = Vector2(480, 0)
+	panel.add_theme_constant_override("separation", 12)
+	_designer_popup.add_child(panel)
+	var title := Label.new()
+	title.text = "TRAIN DESIGNER"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 28)
+	panel.add_child(title)
+	var intro := Label.new()
+	intro.text = "Rakit spesifikasi rangkaian terpilih. Perubahan langsung memengaruhi simulasi."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	panel.add_child(intro)
+	_designer_engine = _designer_option(panel, "Mesin / penggerak", ["Diesel standar · 1,9 MW", "Diesel berat · 2,8 MW", "Listrik · 4,0 MW"])
+	_designer_bogie = _designer_option(panel, "Paket bogie & suspensi", ["Freight coil · kaku", "Coil progresif · standar", "Air suspension · stabil"])
+	_designer_wheel = _designer_option(panel, "Profil / material roda", ["Tapak standar", "Tapak komposit adhesi tinggi", "Tapak tahan basah"])
+	_designer_brake = _designer_option(panel, "Sistem pengereman", ["Rem blok konvensional", "Rem cakram", "Elektropneumatik"])
+	var note := Label.new()
+	note.text = "Parameter memengaruhi tenaga, adhesi, transfer beban roda, dan perlambatan rem. Komponen visual detail dan rasio roda akan dikembangkan bertahap."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_color_override("font_color", Color(0.7, 0.82, 0.9))
+	panel.add_child(note)
+	var apply_btn := Button.new()
+	apply_btn.text = "TERAPKAN RANCANGAN"
+	apply_btn.custom_minimum_size = Vector2(0, 58)
+	apply_btn.pressed.connect(_apply_train_design)
+	panel.add_child(apply_btn)
+	var close_btn := Button.new()
+	close_btn.text = "Tutup"
+	close_btn.pressed.connect(_designer_popup.hide)
+	panel.add_child(close_btn)
+
+
+func _designer_option(parent: VBoxContainer, caption: String, choices: Array) -> OptionButton:
+	var label := Label.new()
+	label.text = caption
+	parent.add_child(label)
+	var option := OptionButton.new()
+	option.custom_minimum_size = Vector2(0, 48)
+	for choice in choices:
+		option.add_item(choice)
+	parent.add_child(option)
+	return option
+
+
+func _open_train_designer() -> void:
+	if fleet.selected == null:
+		_say("Pilih atau taruh rangkaian terlebih dahulu untuk merancangnya.")
+		return
+	_designer_engine.select(0)
+	_designer_bogie.select(1)
+	_designer_wheel.select(0)
+	_designer_brake.select(1)
+	_designer_popup.popup_centered()
+
+
+func _apply_train_design() -> void:
+	var consist := fleet.selected
+	if consist == null:
+		_say("Tidak ada rangkaian terpilih.")
+		_designer_popup.hide()
+		return
+	var engine_specs := [
+		{"power": 1.9e6, "effort": 3.2e5, "mass": 90000.0},
+		{"power": 2.8e6, "effort": 4.2e5, "mass": 106000.0},
+		{"power": 4.0e6, "effort": 5.0e5, "mass": 86000.0}
+	]
+	var engine: Dictionary = engine_specs[_designer_engine.selected]
+	var suspension := [1.35, 1.2, 1.05][_designer_bogie.selected]
+	var adhesion := [1.0, 1.12, 0.92][_designer_wheel.selected]
+	var braking := [0.85, 1.0, 1.2][_designer_brake.selected]
+	for vehicle in consist.vehicles:
+		vehicle.bogie_suspension_factor = suspension
+		vehicle.wheel_adhesion_factor = adhesion
+		vehicle.brake_factor = braking
+		if vehicle.kind == Vehicle.Kind.LOCO:
+			vehicle.engine_power_w = float(engine["power"])
+			vehicle.max_tractive_effort_n = float(engine["effort"])
+			vehicle.mass = float(engine["mass"])
+	_designer_popup.hide()
+	_say("Rancangan diterapkan: mesin %s, bogie %s, roda %s, rem %s." % [
+		_designer_engine.get_item_text(_designer_engine.selected),
+		_designer_bogie.get_item_text(_designer_bogie.selected),
+		_designer_wheel.get_item_text(_designer_wheel.selected),
+		_designer_brake.get_item_text(_designer_brake.selected)
+	])
+
+
 func _setup_environment() -> void:
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -30, 0)
