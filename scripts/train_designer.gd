@@ -43,7 +43,7 @@ func update_composition(vehicles: Array[Vehicle]) -> void:
 	var counts := [0, 0, 0]
 	for vehicle in vehicles:
 		counts[vehicle.kind] += 1
-	var parts: Array[String] = []
+	var parts := PackedStringArray()
 	for kind in Vehicle.Kind.size():
 		if counts[kind] > 0:
 			parts.append("%d %s" % [counts[kind], Vehicle.KIND_NAMES[kind].to_lower()])
